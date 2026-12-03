@@ -3,6 +3,8 @@ export type StatusPillType = 'info' | 'error' | 'waiting' | 'success' | 'additio
 export type TxType = 'expense' | 'income' | 'transfer';
 export type CategoryType = 'expense' | 'income';
 export type WalletType = 'cash' | 'bank' | 'ewallet' | 'credit' | 'other';
+export type DebtType = 'payable' | 'receivable';
+export type DebtStatus = 'open' | 'paid';
 export type RangeMode = 'month' | 'custom' | 'all';
 export type PeriodPreset = 'month' | '7d' | '30d' | 'all' | 'custom';
 
@@ -67,6 +69,7 @@ export interface Transaction {
   subCategory: string;
   amount: number;
   note: string;
+  tag: string;
   role: string;
   wallet: string;
   toWallet: string;
@@ -95,17 +98,67 @@ export interface RecurringItem {
   dayOfMonth: number;
 }
 
+export interface GoalHistoryItem {
+  id: string;
+  action: 'deposit' | 'withdraw';
+  amount: number;
+  wallet: string;
+  date: string;
+  note: string;
+  recordedBy: string;
+}
+
 export interface SavingsGoal {
   id: string;
   title: string;
+  category: string;
+  color: string;
   targetAmount: number;
   currentAmount: number;
   deadline: string;
   ownerRole: string;
   note: string;
+  history: GoalHistoryItem[];
+}
+
+export interface DebtPayment {
+  id: string;
+  date: string;
+  amount: number;
+  wallet: string;
+  note: string;
+  recordedBy: string;
+}
+
+export interface DebtItem {
+  id: string;
+  type: DebtType;
+  person: string;
+  title: string;
+  totalAmount: number;
+  paidAmount: number;
+  dueDate: string;
+  status: DebtStatus;
+  note: string;
+  role: string;
+  createdBy: string;
+  payments: DebtPayment[];
+  createdAt: string;
 }
 
 export const TRANSFER_CATEGORY = 'Transfer Antar Dompet';
+export const ADJUSTMENT_CATEGORY = 'Penyesuaian Saldo';
+
+export const SAVING_CATEGORIES: string[] = [
+  'Dana Darurat',
+  'Liburan & Wisata',
+  'Pendidikan',
+  'Investasi & Aset',
+  'Beli Barang / Impian',
+  'Kesehatan',
+  'Hari Raya / Acara',
+  'Lainnya'
+];
 
 export const STATUS_STYLE_MAP: Record<StatusPillType, { color: string; soft: string; border: string; label: string }> = {
   info: {
@@ -166,8 +219,6 @@ export const ROLES: RoleMeta[] = [
     statusType: 'waiting'
   }
 ];
-
-export const ROLE_IDS: string[] = ROLES.map((r) => r.id);
 
 export const WALLETS: string[] = [
   'Cash / Tunai',
@@ -270,7 +321,7 @@ export function normalizeStatusType(value: unknown, fallback: StatusPillType = '
   return fallback;
 }
 
-export function normalizeRole(value: unknown, fallback = 'Suami'): string {
+export function normalizeRole(value: unknown, fallback = 'Anggota'): string {
   const raw = String(value || '').trim();
   if (!raw) return fallback;
   const lower = raw.toLowerCase();
@@ -291,7 +342,7 @@ export function normalizeWallet(value: unknown, allowedWallets?: string[]): stri
 }
 
 export function getRoleMeta(roleId: unknown, users?: AuthUser[]): RoleMeta {
-  const clean = normalizeRole(roleId, 'Suami');
+  const clean = normalizeRole(roleId, 'Anggota');
   if (users && users.length > 0) {
     const matched = users.find((u) => u.role.toLowerCase() === clean.toLowerCase() || u.name.toLowerCase() === clean.toLowerCase());
     if (matched) {
@@ -328,7 +379,6 @@ export function canUserModifyTransaction(user: AuthUser | null | undefined, tx: 
   if (!user) return false;
   if (user.isAdmin) return true;
   if (tx.userId) return tx.userId === user.id;
-  // Fallback untuk transaksi lama yang belum memiliki userId
   return tx.role.toLowerCase() === user.role.toLowerCase();
 }
 
@@ -410,6 +460,15 @@ export function countDaysInclusive(startStr: string, endStr: string): number {
   return Math.max(1, Math.round(diffMs / 86400000) + 1);
 }
 
+export function diffDaysFromToday(targetDate: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate || '')) return null;
+  const today = getTodayDate();
+  const [ty, tm, td] = today.split('-').map(Number);
+  const [ey, em, ed] = targetDate.split('-').map(Number);
+  const diffMs = new Date(ey, em - 1, ed).getTime() - new Date(ty, tm - 1, td).getTime();
+  return Math.round(diffMs / 86400000);
+}
+
 export function normalizeCycleStartDay(value: unknown): number {
   const num = Math.round(Number(value) || 1);
   return Math.min(31, Math.max(1, num));
@@ -466,10 +525,6 @@ export function getCurrentCycleMonth(cycleStartDay = 1): string {
   return getCycleMonthForDate(getTodayDate(), cycleStartDay);
 }
 
-/**
- * Menentukan tanggal jatuh tempo transaksi rutin yang DIJAMIN berada dalam rentang siklus aktif.
- * Contoh: siklus Des 2026 (25 Nov – 24 Des), rutin tgl 27 -> 2026-11-27 (bukan 2026-12-27).
- */
 export function resolveRecurringDateInCycle(
   monthStr: string,
   dayOfMonth: number,

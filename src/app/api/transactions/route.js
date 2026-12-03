@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
-import { TRANSFER_CATEGORY, normalizeRole, normalizeWallet } from '@/lib/constants';
+import { TRANSFER_CATEGORY, normalizeWallet } from '@/lib/constants';
 import { mapTransaction } from '@/lib/serializers';
 
 export const dynamic = 'force-dynamic';
@@ -37,6 +37,7 @@ export async function GET(request) {
       const wallet = String(searchParams.get('wallet') || '').trim();
       const category = String(searchParams.get('category') || '').trim();
       const subCategory = String(searchParams.get('subCategory') || '').trim();
+      const tag = String(searchParams.get('tag') || '').trim();
       const startDate = String(searchParams.get('startDate') || '').trim();
       const endDate = String(searchParams.get('endDate') || '').trim();
 
@@ -60,6 +61,9 @@ export async function GET(request) {
       if (subCategory && subCategory !== 'all') {
         andClauses.push({ subCategory });
       }
+      if (tag && tag !== 'all') {
+        andClauses.push({ tag: { $regex: `^${escapeRegex(tag)}$`, $options: 'i' } });
+      }
       if (search) {
         const rx = new RegExp(escapeRegex(search), 'i');
         andClauses.push({
@@ -67,6 +71,7 @@ export async function GET(request) {
             { note: rx },
             { category: rx },
             { subCategory: rx },
+            { tag: rx },
             { wallet: rx },
             { toWallet: rx },
             { role: rx },
@@ -137,16 +142,9 @@ export async function POST(request) {
       type === 'transfer' ? '' : String(body.subCategory || '').trim().slice(0, 60);
     const date = String(body.date || '').trim();
     const note = String(body.note || '').trim().slice(0, 140);
+    const tag = String(body.tag || '').trim().replace(/^#+/, '').slice(0, 40);
     const wallet = normalizeWallet(body.wallet);
     const toWallet = type === 'transfer' ? normalizeWallet(body.toWallet) : '';
-
-    // Member biasa otomatis tercatat atas role & akun miliknya; Admin bisa memilih atas nama anggota lain
-    const role = user.isAdmin
-      ? normalizeRole(body.role || user.role, user.role)
-      : user.role;
-    const createdBy = user.isAdmin
-      ? String(body.createdBy || role).trim().slice(0, 40) || user.name
-      : user.name;
     const recurringId = String(body.recurringId || '').trim().slice(0, 50);
 
     if (amount <= 0 || !Number.isFinite(amount)) {
@@ -167,6 +165,7 @@ export async function POST(request) {
       }
     }
 
+    // Identitas pencatat selalu otomatis mengikuti sesi akun yang sedang login
     const doc = {
       date,
       month: date.slice(0, 7),
@@ -175,11 +174,12 @@ export async function POST(request) {
       subCategory,
       amount,
       note,
-      role,
+      tag,
+      role: user.role,
       wallet,
       toWallet,
       userId: user.id,
-      createdBy,
+      createdBy: user.name,
       recurringId,
       createdAt: new Date().toISOString()
     };

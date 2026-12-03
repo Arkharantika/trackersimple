@@ -7,7 +7,7 @@ import {
   normalizeCycleStartDay,
   normalizeRole
 } from '@/lib/constants';
-import { computeWalletBalances, mapTransaction } from '@/lib/serializers';
+import { computeWalletBalances, mapTransaction, serializeDebt, serializeGoal } from '@/lib/serializers';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -79,7 +79,7 @@ export async function GET(request) {
       fileSuffix = `${startDate}_sd_${endDate}`;
     }
 
-    const [txDocs, cycleDocs, budgetDoc, goalDocs, catDocs, walletDocs, walletAggRows] = await Promise.all([
+    const [txDocs, cycleDocs, budgetDoc, goalDocs, debtDocs, catDocs, walletDocs, walletAggRows] = await Promise.all([
       db.collection('transactions').find(txFilter).sort({ date: -1, createdAt: -1 }).toArray(),
       rangeMode === 'month'
         ? Promise.resolve(null)
@@ -89,6 +89,7 @@ export async function GET(request) {
             .toArray(),
       db.collection('budgets').findOne({ month }),
       db.collection('goals').find({}).sort({ createdAt: -1 }).toArray(),
+      db.collection('debts').find({}).sort({ status: 1, dueDate: 1 }).toArray(),
       db.collection('categories').find({ type: 'expense' }).sort({ sortOrder: 1, name: 1 }).toArray(),
       db.collection('wallets').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
       db
@@ -107,7 +108,8 @@ export async function GET(request) {
     const transactions = txDocs.map((d) => mapTransaction(d, month));
     const cycleTransactions = rangeMode === 'month' ? transactions : (cycleDocs || []).map((d) => mapTransaction(d, month));
     const walletBalances = computeWalletBalances(walletDocs, walletAggRows);
-    const balanceByWallet = Object.fromEntries(walletBalances.map((wb) => [wb.wallet, wb.balance]));
+    const goals = goalDocs.map(serializeGoal);
+    const debts = debtDocs.map(serializeDebt);
 
     const budgetLimit = budgetDoc ? Math.round(Number(budgetDoc.limit) || 0) : 0;
     const categoryLimits = (budgetDoc && budgetDoc.categoryLimits) || {};
@@ -118,33 +120,19 @@ export async function GET(request) {
     let cycleExpense = 0;
     const expenseByCatCycle = {};
     const statsByRole = {};
-    const statsByWallet = {};
-
-    walletDocs.forEach((w) => {
-      statsByWallet[w.name] = { income: 0, expense: 0, count: 0 };
-    });
 
     transactions.forEach((tx) => {
       if (!statsByRole[tx.role]) statsByRole[tx.role] = { income: 0, expense: 0, count: 0 };
-      if (!statsByWallet[tx.wallet]) statsByWallet[tx.wallet] = { income: 0, expense: 0, count: 0 };
-
       statsByRole[tx.role].count += 1;
-      statsByWallet[tx.wallet].count += 1;
 
       if (tx.type === 'income') {
         totalIncome += tx.amount;
         statsByRole[tx.role].income += tx.amount;
-        statsByWallet[tx.wallet].income += tx.amount;
       } else if (tx.type === 'transfer') {
         totalTransfer += tx.amount;
-        if (tx.toWallet) {
-          if (!statsByWallet[tx.toWallet]) statsByWallet[tx.toWallet] = { income: 0, expense: 0, count: 0 };
-          statsByWallet[tx.toWallet].count += 1;
-        }
       } else {
         totalExpense += tx.amount;
         statsByRole[tx.role].expense += tx.amount;
-        statsByWallet[tx.wallet].expense += tx.amount;
       }
     });
 
@@ -155,7 +143,19 @@ export async function GET(request) {
       }
     });
 
+    const totalWalletBal = walletBalances.filter((w) => w.active).reduce((s, w) => s + w.balance, 0);
+    const totalSavingBal = goals.reduce((s, g) => s + g.currentAmount, 0);
+    const totalReceivableOpen = debts
+      .filter((d) => d.type === 'receivable' && d.status === 'open')
+      .reduce((s, d) => s + Math.max(0, d.totalAmount - d.paidAmount), 0);
+    const totalPayableOpen = debts
+      .filter((d) => d.type === 'payable' && d.status === 'open')
+      .reduce((s, d) => s + Math.max(0, d.totalAmount - d.paidAmount), 0);
+    const netWorth = totalWalletBal + totalSavingBal + totalReceivableOpen - totalPayableOpen;
+
     const balance = totalIncome - totalExpense;
+    const savingRate = totalIncome > 0 ? Math.round(((totalIncome - totalExpense) / totalIncome) * 100) : 0;
+
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'ParadisaLand';
     workbook.created = new Date();
@@ -168,17 +168,18 @@ export async function GET(request) {
     txSheet.columns = [
       { header: 'No', key: 'no', width: 6 },
       { header: 'Tanggal', key: 'date', width: 13 },
-      { header: 'Tipe', key: 'typeLabel', width: 14 },
-      { header: 'Role', key: 'role', width: 14 },
+      { header: 'Tipe', key: 'typeLabel', width: 13 },
+      { header: 'Role', key: 'role', width: 13 },
       { header: 'Dompet', key: 'wallet', width: 24 },
       { header: 'Kategori', key: 'category', width: 22 },
-      { header: 'Sub-Kategori', key: 'subCategory', width: 20 },
+      { header: 'Sub-Kategori', key: 'subCategory', width: 18 },
+      { header: 'Tag / Event', key: 'tag', width: 16 },
       { header: 'Nominal', key: 'amount', width: 18 },
-      { header: 'Catatan', key: 'note', width: 34 }
+      { header: 'Catatan', key: 'note', width: 32 }
     ];
 
     styleHeaderRow(txSheet.getRow(1));
-    txSheet.getCell('H1').alignment = { vertical: 'middle', horizontal: 'right' };
+    txSheet.getCell('I1').alignment = { vertical: 'middle', horizontal: 'right' };
 
     transactions.forEach((tx, index) => {
       const isIncome = tx.type === 'income';
@@ -195,6 +196,7 @@ export async function GET(request) {
         wallet: walletDisplay,
         category: tx.category,
         subCategory: tx.subCategory || '-',
+        tag: tx.tag ? `#${tx.tag}` : '-',
         amount: tx.amount,
         note: tx.note
       });
@@ -213,45 +215,37 @@ export async function GET(request) {
 
       if (index % 2 === 1) {
         row.eachCell((cell) => {
-          cell.fill = {
-            type: 'pattern',
-            pattern: 'solid',
-            fgColor: { argb: 'FFF8FAFC' }
-          };
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
         });
       }
     });
 
-    txSheet.autoFilter = {
-      from: 'A1',
-      to: `I${Math.max(transactions.length + 1, 1)}`
-    };
+    txSheet.autoFilter = { from: 'A1', to: `J${Math.max(transactions.length + 1, 1)}` };
 
-    /* ==================== SHEET 2: RINGKASAN ==================== */
-    const sumSheet = workbook.addWorksheet('Ringkasan');
+    /* ==================== SHEET 2: RINGKASAN & NET WORTH ==================== */
+    const sumSheet = workbook.addWorksheet('Ringkasan & Net Worth');
     sumSheet.columns = [
-      { width: 28 },
+      { width: 30 },
       { width: 20 },
-      { width: 20 },
-      { width: 20 },
-      { width: 14 }
+      { width: 22 },
+      { width: 16 }
     ];
 
     const titleRow = sumSheet.addRow([`ParadisaLand — Laporan Keuangan (${periodTitle})`]);
     titleRow.font = { bold: true, size: 14, color: { argb: 'FF602626' } };
     titleRow.height = 28;
-    sumSheet.mergeCells('A1:E1');
+    sumSheet.mergeCells('A1:D1');
     sumSheet.addRow([]);
 
-    const mainHeader = sumSheet.addRow(['Ringkasan Utama', 'Nominal', 'Keterangan', '', '']);
+    const mainHeader = sumSheet.addRow(['Arus Kas Periode', 'Nominal', 'Keterangan', '']);
     styleHeaderRow(mainHeader);
     mainHeader.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
 
     const summaryRows = [
       ['Total Pemasukan', totalIncome, `${transactions.filter((t) => t.type === 'income').length} transaksi`, 'FF059669'],
       ['Total Pengeluaran', totalExpense, `${transactions.filter((t) => t.type === 'expense').length} transaksi`, 'FFDC2626'],
-      ['Saldo Periode', balance, balance >= 0 ? 'Surplus' : 'Defisit', balance >= 0 ? 'FF059669' : 'FFDC2626'],
-      ['Total Transfer Antar Dompet', totalTransfer, `${transactions.filter((t) => t.type === 'transfer').length} transaksi (tidak dihitung keluar/masuk)`, 'FF2563EB'],
+      ['Saldo Arus Kas Periode', balance, `Saving Rate: ${savingRate}%`, balance >= 0 ? 'FF059669' : 'FFDC2626'],
+      ['Total Transfer Antar Dompet', totalTransfer, `${transactions.filter((t) => t.type === 'transfer').length} transaksi`, 'FF2563EB'],
       [
         `Target Budget (${month})`,
         budgetLimit,
@@ -263,7 +257,7 @@ export async function GET(request) {
     summaryRows.forEach(([label, value, info, color]) => {
       const r = sumSheet.addRow([label, value, info]);
       r.height = 21;
-      r.getCell(1).font = { bold: label === 'Saldo Periode' };
+      r.getCell(1).font = { bold: label === 'Saldo Arus Kas Periode' };
       r.getCell(2).numFmt = RUPIAH_FMT;
       r.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
       r.getCell(2).font = { bold: true, color: { argb: color } };
@@ -271,7 +265,28 @@ export async function GET(request) {
     });
 
     sumSheet.addRow([]);
-    const roleHeader = sumSheet.addRow(['Per Anggota / Role', 'Pengeluaran', 'Pemasukan', 'Transaksi', '']);
+    const nwHeader = sumSheet.addRow(['Posisi Kekayaan Bersih (Net Worth)', 'Nominal', 'Keterangan', '']);
+    styleHeaderRow(nwHeader, 'FF0F766E');
+    nwHeader.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
+
+    [
+      ['Total Saldo Dompet Aktif', totalWalletBal, `${walletBalances.filter((w) => w.active).length} dompet aktif`, 'FF0F172A'],
+      ['Total Dana Saving / Tabungan', totalSavingBal, `${goals.length} kantong tabungan`, 'FF059669'],
+      ['Total Piutang (Belum Diterima)', totalReceivableOpen, 'Aset tagihan ke pihak lain', 'FF2563EB'],
+      ['Total Hutang (Belum Lunas)', -totalPayableOpen, 'Kewajiban yang harus dibayar', 'FFDC2626'],
+      ['Estimasi Kekayaan Bersih (Net Worth)', netWorth, 'Dompet + Saving + Piutang - Hutang', netWorth >= 0 ? 'FF059669' : 'FFDC2626']
+    ].forEach(([label, value, info, color]) => {
+      const r = sumSheet.addRow([label, value, info]);
+      r.height = 21;
+      r.getCell(1).font = { bold: String(label).includes('Net Worth') };
+      r.getCell(2).numFmt = RUPIAH_FMT;
+      r.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
+      r.getCell(2).font = { bold: true, color: { argb: color } };
+      r.getCell(3).font = { color: { argb: 'FF64748B' } };
+    });
+
+    sumSheet.addRow([]);
+    const roleHeader = sumSheet.addRow(['Per Anggota / Role', 'Pengeluaran', 'Pemasukan', 'Transaksi']);
     styleHeaderRow(roleHeader, 'FF2563EB');
     roleHeader.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
     roleHeader.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
@@ -288,29 +303,43 @@ export async function GET(request) {
       r.getCell(4).alignment = { vertical: 'middle', horizontal: 'center' };
     });
 
-    sumSheet.addRow([]);
-    const walletHeader = sumSheet.addRow(['Per Dompet / Sumber Dana', 'Pengeluaran', 'Pemasukan', 'Saldo Aktual', 'Transaksi']);
-    styleHeaderRow(walletHeader, 'FF0F766E');
-    walletHeader.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
-    walletHeader.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
-    walletHeader.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
-    walletHeader.getCell(5).alignment = { vertical: 'middle', horizontal: 'center' };
-
-    Object.entries(statsByWallet).forEach(([w, st]) => {
-      const actualBal = balanceByWallet[w] ?? 0;
-      const r = sumSheet.addRow([w, st.expense, st.income, actualBal, st.count]);
-      r.height = 20;
-      r.getCell(2).numFmt = RUPIAH_FMT;
-      r.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
-      r.getCell(3).numFmt = RUPIAH_FMT;
-      r.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
-      r.getCell(4).numFmt = RUPIAH_FMT;
-      r.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
-      r.getCell(4).font = { bold: true };
-      r.getCell(5).alignment = { vertical: 'middle', horizontal: 'center' };
+    /* ==================== SHEET 3: SALDO DOMPET ==================== */
+    const walletSheet = workbook.addWorksheet('Saldo Dompet', {
+      views: [{ state: 'frozen', ySplit: 1 }]
+    });
+    walletSheet.columns = [
+      { header: 'Nama Dompet', width: 24 },
+      { header: 'Saldo Awal', width: 18 },
+      { header: 'Total Masuk', width: 18 },
+      { header: 'Total Keluar', width: 18 },
+      { header: 'Transfer Masuk', width: 18 },
+      { header: 'Transfer Keluar', width: 18 },
+      { header: 'Saldo Aktual', width: 20 }
+    ];
+    styleHeaderRow(walletSheet.getRow(1), 'FF2370AA');
+    ['B1', 'C1', 'D1', 'E1', 'F1', 'G1'].forEach((addr) => {
+      walletSheet.getCell(addr).alignment = { vertical: 'middle', horizontal: 'right' };
     });
 
-    /* ==================== SHEET 3: BUDGET KATEGORI ==================== */
+    walletBalances.forEach((wb) => {
+      const r = walletSheet.addRow([
+        wb.wallet,
+        wb.initialBalance,
+        wb.totalIncome,
+        wb.totalExpense,
+        wb.transferIn,
+        wb.transferOut,
+        wb.balance
+      ]);
+      r.height = 20;
+      [2, 3, 4, 5, 6, 7].forEach((c) => {
+        r.getCell(c).numFmt = RUPIAH_FMT;
+        r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
+      });
+      r.getCell(7).font = { bold: true, color: { argb: wb.balance < 0 ? 'FFDC2626' : 'FF059669' } };
+    });
+
+    /* ==================== SHEET 4: BUDGET KATEGORI ==================== */
     const budgetSheet = workbook.addWorksheet('Budget Kategori', {
       views: [{ state: 'frozen', ySplit: 1 }]
     });
@@ -356,20 +385,18 @@ export async function GET(request) {
       [2, 3, 4, 5].forEach((c) => {
         r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
       });
-      if (status === 'Melebihi') {
-        r.getCell(6).font = { bold: true, color: { argb: 'FFDC2626' } };
-      } else if (status === 'Aman') {
-        r.getCell(6).font = { bold: true, color: { argb: 'FF059669' } };
-      }
+      if (status === 'Melebihi') r.getCell(6).font = { bold: true, color: { argb: 'FFDC2626' } };
+      else if (status === 'Aman') r.getCell(6).font = { bold: true, color: { argb: 'FF059669' } };
     });
 
-    /* ==================== SHEET 4: TARGET TABUNGAN ==================== */
-    const goalsSheet = workbook.addWorksheet('Target Tabungan', {
+    /* ==================== SHEET 5: SAVING & TABUNGAN ==================== */
+    const goalsSheet = workbook.addWorksheet('Saving & Tabungan', {
       views: [{ state: 'frozen', ySplit: 1 }]
     });
     goalsSheet.columns = [
-      { header: 'Nama Target', width: 26 },
-      { header: 'Penanggung Jawab', width: 18 },
+      { header: 'Nama Kantong', width: 24 },
+      { header: 'Kategori', width: 18 },
+      { header: 'Dibuat Oleh', width: 14 },
       { header: 'Target', width: 18 },
       { header: 'Terkumpul', width: 18 },
       { header: 'Kurang', width: 18 },
@@ -377,32 +404,72 @@ export async function GET(request) {
       { header: 'Tenggat', width: 14 }
     ];
     styleHeaderRow(goalsSheet.getRow(1), 'FF059669');
-    ['C1', 'D1', 'E1', 'F1'].forEach((addr) => {
+    ['D1', 'E1', 'F1', 'G1'].forEach((addr) => {
       goalsSheet.getCell(addr).alignment = { vertical: 'middle', horizontal: 'right' };
     });
 
-    goalDocs.forEach((doc) => {
-      const target = Math.round(Number(doc.targetAmount) || 0);
-      const current = Math.round(Number(doc.currentAmount) || 0);
-      const remain = Math.max(0, target - current);
-      const pct = target > 0 ? Math.min(1, current / target) : 0;
+    goals.forEach((g) => {
+      const remain = Math.max(0, g.targetAmount - g.currentAmount);
+      const pct = g.targetAmount > 0 ? Math.min(1, g.currentAmount / g.targetAmount) : 0;
       const r = goalsSheet.addRow([
-        doc.title || '',
-        normalizeRole(doc.ownerRole, 'Suami'),
-        target,
-        current,
+        g.title,
+        g.category,
+        normalizeRole(g.ownerRole, 'Anggota'),
+        g.targetAmount,
+        g.currentAmount,
         remain,
         pct,
-        doc.deadline || '-'
+        g.deadline || '-'
       ]);
       r.height = 20;
-      r.getCell(3).numFmt = RUPIAH_FMT;
-      r.getCell(4).numFmt = RUPIAH_FMT;
-      r.getCell(5).numFmt = RUPIAH_FMT;
-      r.getCell(6).numFmt = '0%';
-      [3, 4, 5, 6].forEach((c) => {
+      [4, 5, 6].forEach((c) => {
+        r.getCell(c).numFmt = RUPIAH_FMT;
         r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
       });
+      r.getCell(7).numFmt = '0%';
+      r.getCell(7).alignment = { vertical: 'middle', horizontal: 'right' };
+    });
+
+    /* ==================== SHEET 6: HUTANG & PIUTANG ==================== */
+    const debtSheet = workbook.addWorksheet('Hutang & Piutang', {
+      views: [{ state: 'frozen', ySplit: 1 }]
+    });
+    debtSheet.columns = [
+      { header: 'Jenis', width: 14 },
+      { header: 'Pihak / Orang', width: 20 },
+      { header: 'Keterangan', width: 26 },
+      { header: 'Total', width: 18 },
+      { header: 'Terbayar', width: 18 },
+      { header: 'Sisa', width: 18 },
+      { header: 'Jatuh Tempo', width: 14 },
+      { header: 'Status', width: 14 }
+    ];
+    styleHeaderRow(debtSheet.getRow(1), 'FF8B794F');
+    ['D1', 'E1', 'F1'].forEach((addr) => {
+      debtSheet.getCell(addr).alignment = { vertical: 'middle', horizontal: 'right' };
+    });
+
+    debts.forEach((d) => {
+      const remain = Math.max(0, d.totalAmount - d.paidAmount);
+      const r = debtSheet.addRow([
+        d.type === 'receivable' ? 'Piutang' : 'Hutang',
+        d.person,
+        d.title,
+        d.totalAmount,
+        d.paidAmount,
+        remain,
+        d.dueDate || '-',
+        d.status === 'paid' ? 'Lunas' : 'Belum Lunas'
+      ]);
+      r.height = 20;
+      [4, 5, 6].forEach((c) => {
+        r.getCell(c).numFmt = RUPIAH_FMT;
+        r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
+      });
+      r.getCell(8).font = {
+        bold: true,
+        color: { argb: d.status === 'paid' ? 'FF059669' : 'FFDC2626' }
+      };
     });
 
     const arrayBuffer = await workbook.xlsx.writeBuffer();

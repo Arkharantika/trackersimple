@@ -14,6 +14,8 @@ import {
   computeWalletBalances,
   mapTransaction,
   serializeCategory,
+  serializeDebt,
+  serializeGoal,
   serializeWallet
 } from '@/lib/serializers';
 
@@ -42,7 +44,6 @@ export async function GET(request) {
 
     const { searchParams } = new URL(request.url);
 
-    // Ambil pengaturan siklus awal bulan dari MongoDB
     const settingsDoc = await db.collection('settings').findOne({ key: 'app_settings' });
     const cycleStartDay = normalizeCycleStartDay(settingsDoc ? settingsDoc.cycleStartDay : 1);
 
@@ -108,10 +109,12 @@ export async function GET(request) {
       budgetDoc,
       recurringDocs,
       goalDocs,
+      debtDocs,
       categoryDocs,
       walletDocs,
       walletAggRows,
-      userDocs
+      userDocs,
+      distinctTags
     ] = await Promise.all([
       db.collection('transactions').find(periodFilter).sort({ date: -1, createdAt: -1 }).toArray(),
       rangeMode === 'month'
@@ -152,6 +155,7 @@ export async function GET(request) {
       db.collection('budgets').findOne({ month }),
       db.collection('recurring').find({}).sort({ dayOfMonth: 1, createdAt: 1 }).toArray(),
       db.collection('goals').find({}).sort({ createdAt: -1 }).toArray(),
+      db.collection('debts').find({}).sort({ status: 1, dueDate: 1, createdAt: -1 }).toArray(),
       db.collection('categories').find({}).sort({ type: 1, sortOrder: 1, name: 1 }).toArray(),
       db.collection('wallets').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
       db
@@ -165,14 +169,14 @@ export async function GET(request) {
           }
         ])
         .toArray(),
-      db.collection('users').find({}).sort({ isAdmin: -1, createdAt: 1 }).toArray()
+      db.collection('users').find({}).sort({ isAdmin: -1, createdAt: 1 }).toArray(),
+      db.collection('transactions').distinct('tag', { tag: { $nin: ['', null] } })
     ]);
 
     const transactions = periodDocs.map((d) => mapTransaction(d, month));
     const monthTransactions = rangeMode === 'month' ? transactions : (cycleDocs || []).map((d) => mapTransaction(d, month));
     const feedTransactions = feedDocs.map((d) => mapTransaction(d, month));
 
-    // Hitung tren 6 bulan mengikuti siklus awal bulan (tanpa memasukkan transfer)
     const trendMap = {};
     sixMonths.forEach((m) => {
       trendMap[m] = { month: m, income: 0, expense: 0, balance: 0 };
@@ -222,24 +226,20 @@ export async function GET(request) {
       category: doc.category || 'Tagihan & Utilitas',
       subCategory: String(doc.subCategory || ''),
       wallet: normalizeWallet(doc.wallet),
-      role: normalizeRole(doc.role, 'Suami'),
+      role: normalizeRole(doc.role, 'Anggota'),
       dayOfMonth: Math.min(28, Math.max(1, Number(doc.dayOfMonth) || 1))
     }));
 
-    const goals = goalDocs.map((doc) => ({
-      id: doc._id.toString(),
-      title: doc.title || '',
-      targetAmount: Math.round(Number(doc.targetAmount) || 0),
-      currentAmount: Math.round(Number(doc.currentAmount) || 0),
-      deadline: doc.deadline || '',
-      ownerRole: normalizeRole(doc.ownerRole, 'Suami'),
-      note: doc.note || ''
-    }));
-
+    const goals = goalDocs.map(serializeGoal);
+    const debts = debtDocs.map(serializeDebt);
     const categories = categoryDocs.map(serializeCategory);
     const wallets = walletDocs.map(serializeWallet);
     const walletBalances = computeWalletBalances(walletDocs, walletAggRows);
     const users = userDocs.map(serializeUser);
+    const availableTags = (Array.isArray(distinctTags) ? distinctTags : [])
+      .map((t) => String(t || '').trim())
+      .filter(Boolean)
+      .sort((a, b) => a.localeCompare(b));
 
     return NextResponse.json({
       currentUser,
@@ -247,6 +247,7 @@ export async function GET(request) {
       categories,
       wallets,
       walletBalances,
+      availableTags,
       month,
       cycleStartDay,
       cycleRange,
@@ -263,7 +264,8 @@ export async function GET(request) {
       prevMonthSummary: prevSummary,
       trend,
       recurring,
-      goals
+      goals,
+      debts
     });
   } catch (err) {
     return NextResponse.json(

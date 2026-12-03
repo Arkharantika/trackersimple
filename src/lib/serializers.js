@@ -1,5 +1,6 @@
 import {
   CAT_COLORS,
+  SAVING_CATEGORIES,
   TRANSFER_CATEGORY,
   normalizeRole,
   normalizeWallet
@@ -46,8 +47,67 @@ export function serializeWallet(doc) {
   };
 }
 
+export function serializeGoal(doc) {
+  const history = Array.isArray(doc.history)
+    ? doc.history.map((h, idx) => ({
+        id: String(h.id || `${doc._id}-${idx}`),
+        action: h.action === 'withdraw' ? 'withdraw' : 'deposit',
+        amount: Math.round(Number(h.amount) || 0),
+        wallet: String(h.wallet || ''),
+        date: String(h.date || ''),
+        note: String(h.note || ''),
+        recordedBy: String(h.recordedBy || '')
+      }))
+    : [];
+
+  return {
+    id: doc._id.toString(),
+    title: String(doc.title || ''),
+    category: String(doc.category || SAVING_CATEGORIES[0]),
+    color: String(doc.color || '#2E7D5B'),
+    targetAmount: Math.round(Number(doc.targetAmount) || 0),
+    currentAmount: Math.round(Number(doc.currentAmount) || 0),
+    deadline: String(doc.deadline || ''),
+    ownerRole: normalizeRole(doc.ownerRole, 'Anggota'),
+    note: String(doc.note || ''),
+    history: history.slice().reverse()
+  };
+}
+
+export function serializeDebt(doc) {
+  const totalAmount = Math.round(Number(doc.totalAmount) || 0);
+  const paidAmount = Math.max(0, Math.round(Number(doc.paidAmount) || 0));
+  const status = doc.status === 'paid' || (totalAmount > 0 && paidAmount >= totalAmount) ? 'paid' : 'open';
+  const payments = Array.isArray(doc.payments)
+    ? doc.payments.map((p, idx) => ({
+        id: String(p.id || `${doc._id}-p-${idx}`),
+        date: String(p.date || ''),
+        amount: Math.round(Number(p.amount) || 0),
+        wallet: String(p.wallet || ''),
+        note: String(p.note || ''),
+        recordedBy: String(p.recordedBy || '')
+      }))
+    : [];
+
+  return {
+    id: doc._id.toString(),
+    type: doc.type === 'receivable' ? 'receivable' : 'payable',
+    person: String(doc.person || ''),
+    title: String(doc.title || ''),
+    totalAmount,
+    paidAmount,
+    dueDate: String(doc.dueDate || ''),
+    status,
+    note: String(doc.note || ''),
+    role: normalizeRole(doc.role, 'Anggota'),
+    createdBy: String(doc.createdBy || ''),
+    payments: payments.slice().reverse(),
+    createdAt: String(doc.createdAt || '')
+  };
+}
+
 export function mapTransaction(doc, fallbackMonth = '') {
-  const role = normalizeRole(doc.role || doc.createdBy, 'Suami');
+  const role = normalizeRole(doc.role || doc.createdBy, 'Anggota');
   const rawType = String(doc.type || 'expense');
   const type = rawType === 'income' || rawType === 'transfer' ? rawType : 'expense';
   return {
@@ -59,6 +119,7 @@ export function mapTransaction(doc, fallbackMonth = '') {
     subCategory: type === 'transfer' ? '' : String(doc.subCategory || ''),
     amount: Math.round(Number(doc.amount) || 0),
     note: doc.note || '',
+    tag: String(doc.tag || ''),
     role,
     wallet: normalizeWallet(doc.wallet),
     toWallet: type === 'transfer' ? normalizeWallet(doc.toWallet) : '',

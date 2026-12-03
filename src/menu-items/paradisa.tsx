@@ -1,15 +1,17 @@
 import {
+  Bank,
   ChartBar,
   Folders,
+  Handshake,
+  House,
   PiggyBank,
   SlidersHorizontal,
-  UsersThree,
-  Wallet
+  UsersThree
 } from '@phosphor-icons/react';
 import { NavItemType } from 'types';
 
 // ==============================|| MENU ITEMS - PARADISALAND ||============================== //
-// Level-1 flat menu items dengan ikon Phosphor dan tanpa judul grup.
+// Navigasi datar level-1 dengan ikon Phosphor sesuai standar keuangan keluarga modern.
 
 const paradisaMenu: NavItemType = {
   id: 'paradisa',
@@ -20,15 +22,23 @@ const paradisaMenu: NavItemType = {
       title: 'Ringkasan & Input',
       type: 'item',
       url: '/',
-      icon: Wallet,
+      icon: House,
       breadcrumbs: true
     },
     {
-      id: 'analitik',
-      title: 'Analitik & Grafik',
+      id: 'dompet-saldo',
+      title: 'Saldo & Dompet',
       type: 'item',
-      url: '/analitik',
-      icon: ChartBar,
+      url: '/dompet-saldo',
+      icon: Bank,
+      breadcrumbs: true
+    },
+    {
+      id: 'tabungan',
+      title: 'Saving & Tabungan',
+      type: 'item',
+      url: '/tabungan',
+      icon: PiggyBank,
       breadcrumbs: true
     },
     {
@@ -40,11 +50,19 @@ const paradisaMenu: NavItemType = {
       breadcrumbs: true
     },
     {
-      id: 'rutin-tabungan',
-      title: 'Rutin & Tabungan',
+      id: 'hutang-rutin',
+      title: 'Hutang & Rutin',
       type: 'item',
-      url: '/rutin-tabungan',
-      icon: PiggyBank,
+      url: '/hutang-rutin',
+      icon: Handshake,
+      breadcrumbs: true
+    },
+    {
+      id: 'analitik',
+      title: 'Analitik & Grafik',
+      type: 'item',
+      url: '/analitik',
+      icon: ChartBar,
       breadcrumbs: true
     },
     {

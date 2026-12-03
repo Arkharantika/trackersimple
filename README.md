@@ -12,18 +12,22 @@ Aplikasi pencatatan, analitik, dan perencanaan keuangan keluarga bersama berbasi
 - **Login PIN 6 Digit & Manajemen User (`/login`, `/users`)**:
   - Masuk instan dengan 6 digit PIN (sesi cookie `HttpOnly` 90 hari), PIN Admin default `354313`.
   - Admin dapat menambah, mengedit role & badge, mereset PIN, menonaktifkan, atau menghapus akun anggota keluarga.
-  - Member dapat melihat semua transaksi keluarga, namun hanya bisa mengedit/menghapus transaksi miliknya sendiri (Admin bebas semua).
+  - Pencatatan transaksi otomatis menggunakan identitas & role akun yang login (tanpa perlu pilih "Diisi Oleh" manual). Member hanya bisa mengedit/menghapus transaksi miliknya sendiri; Admin bebas semua.
+- **Saldo & Dompet (`/dompet-saldo`)**:
+  - Ringkasan **Kekayaan Bersih (Net Worth)** = Saldo Dompet + Dana Saving + Piutang − Hutang.
+  - Kartu saldo aktual tiap dompet, tombol **Sesuaikan Saldo** (reconcile otomatis selisih saldo fisik/rekening), **Transfer Antar Dompet**, dan mutasi per dompet.
+- **Saving & Tabungan (`/tabungan`)**:
+  - Kantong tabungan terpisah per kategori (Dana Darurat, Liburan, Pendidikan, dll.) dengan fitur **Setor (`+`)**, **Tarik (`-`)**, **Riwayat Mutasi Saving**, dan **Rekomendasi Nabung/Bulan** otomatis.
+- **Hutang, Piutang & Tagihan Rutin (`/hutang-rutin`)**:
+  - Kelola **Hutang Saya** & **Piutang** lengkap dengan cicilan sebagian, pelunasan penuh, badge jatuh tempo (`H-7` / lewat), riwayat cicilan, dan sinkron otomatis ke saldo dompet.
+  - Template **Tagihan & Pemasukan Rutin** dengan pencatatan 1 klik akurat sesuai siklus gajian (`cycleStartDay`).
 - **Master Data Fleksibel (`/master-data`, khusus Admin)**:
   - Kelola **Kategori Pengeluaran**, **Kategori Pemasukan**, **Sub-Kategori** per kategori, serta **Dompet / Sumber Dana** beserta saldo awalnya.
-  - Perubahan nama otomatis menyelaraskan transaksi lama; penghapusan item yang sudah terpakai otomatis diarsipkan agar histori tetap utuh.
 - **Ringkasan & Input (`/`)**:
-  - 4 kartu KPI hero, saldo aktual per dompet, **Transfer Antar Dompet** (tidak merusak total keluar/masuk), input kategori & **sub-kategori**, serta preset nominal cepat.
-  - **Filter Periode & Rentang Tanggal Bebas** + **Pengaturan Awal Bulan Kustom (Tgl 1–31)**.
-  - **Riwayat Transaksi Lintas Bulan** dengan pencarian & filter **server-side** (Teks, Role, Tipe, Dompet, Kategori, Sub-Kategori) di seluruh histori MongoDB.
-- **Analitik & Grafik (`/analitik`)**: Grafik **ApexCharts** interaktif (tren 6 siklus, donut kategori + rincian sub-kategori, pengeluaran harian, kontribusi per anggota, dan saldo aktual per dompet).
+  - 4 kartu KPI hero, strip Net Worth + Saving + **Saving Rate (%)**, pengingat otomatis (over-budget, tagihan rutin tertunda, hutang jatuh tempo), input kategori + **sub-kategori** + **Tag/Event (`#Tag`)**, serta riwayat transaksi **server-side search & filter**.
 - **Budget Kategori (`/budget-kategori`)**: Amplop anggaran per kategori dari Master Data + tombol **Salin dari Bulan Lalu** 1 klik.
-- **Rutin & Tabungan (`/rutin-tabungan`)**: Tambah & **edit** template tagihan/pemasukan rutin (pencatatan 1 klik akurat sesuai siklus gajian) serta kelola & **edit** target tabungan + modal `+ Nabung` dengan pilihan dompet.
-- **Export Excel 4-Sheet (`.xlsx`) & PWA**: Laporan Excel menyertakan Sub-Kategori, Transfer, dan Saldo Dompet; siap dipasang ke layar utama HP (*Add to Home Screen*).
+- **Analitik & Grafik (`/analitik`)**: Kesehatan arus kas (**Saving Rate**), tren 6 siklus, donut kategori + rincian sub-kategori, rekap per `#Tag`/Event, pengeluaran harian, kontribusi per anggota, dan saldo aktual per dompet.
+- **Export Excel 6-Sheet (`.xlsx`) & PWA**: Laporan Excel lengkap (`Transaksi`, `Ringkasan & Net Worth`, `Saldo Dompet`, `Budget Kategori`, `Saving & Tabungan`, `Hutang & Piutang`) + siap *Add to Home Screen* di HP.
 
 ---
 

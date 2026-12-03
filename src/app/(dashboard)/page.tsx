@@ -18,10 +18,11 @@ import {
   ArrowsLeftRight as IconTransfer,
   CalendarBlank as IconCalendar,
   DownloadSimple as IconDownload,
-  Gear as IconGear,
   MagnifyingGlass as IconSearch,
   PencilSimple as IconPencil,
+  PiggyBank as IconPiggy,
   Plus as IconPlus,
+  Scales as IconNetWorth,
   Trash as IconTrash,
   TrendUp as IconTrend,
   Wallet as IconWallet,
@@ -165,6 +166,7 @@ export default function OverviewPage() {
     currentUser,
     users,
     categories,
+    availableTags,
     activeExpenseCategories,
     activeIncomeCategories,
     activeWallets,
@@ -179,7 +181,6 @@ export default function OverviewPage() {
     rangeStart,
     rangeEnd,
     periodLabel,
-    activeRole,
     wallet,
     selectWallet,
     transactions,
@@ -192,7 +193,6 @@ export default function OverviewPage() {
     loading,
     exporting,
     metrics,
-    setShowSettingsModal,
     fetchDashboard,
     loadMoreFeed,
     selectPeriodPreset,
@@ -203,15 +203,15 @@ export default function OverviewPage() {
     notify
   } = useTracker();
 
-  // Form tambah transaksi
+  // Form tambah transaksi (bersih tanpa pemilih role manual — otomatis ikut sesi login)
   const [formType, setFormType] = useState<TxType>('expense');
-  const [formRole, setFormRole] = useState<string>(activeRole);
   const [amountInput, setAmountInput] = useState('');
   const [category, setCategory] = useState('');
   const [subCategory, setSubCategory] = useState('');
   const [toWallet, setToWallet] = useState('');
   const [date, setDate] = useState<string>(() => getTodayDate());
   const [note, setNote] = useState('');
+  const [tag, setTag] = useState('');
   const [saving, setSaving] = useState(false);
 
   // Riwayat transaksi & filter
@@ -221,10 +221,11 @@ export default function OverviewPage() {
   const [filterWallet, setFilterWallet] = useState<string>('all');
   const [filterCategory, setFilterCategory] = useState<string>('all');
   const [filterSubCategory, setFilterSubCategory] = useState<string>('all');
+  const [filterTag, setFilterTag] = useState<string>('all');
   const [filterSearch, setFilterSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
-  // State pencarian server-side saat filter aktif di mode "Semua Bulan"
+  // Server-side search
   const [serverFeed, setServerFeed] = useState<Transaction[]>([]);
   const [serverTotal, setServerTotal] = useState<number>(0);
   const [serverHasMore, setServerHasMore] = useState<boolean>(false);
@@ -242,11 +243,6 @@ export default function OverviewPage() {
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    setFormRole(activeRole);
-  }, [activeRole]);
-
-  // Sinkronkan default kategori saat master kategori ter-load
-  useEffect(() => {
     if (formType === 'transfer') return;
     const list = formType === 'income' ? activeIncomeCategories : activeExpenseCategories;
     if (list.length > 0 && !list.some((c) => c.name === category)) {
@@ -255,7 +251,6 @@ export default function OverviewPage() {
     }
   }, [formType, activeExpenseCategories, activeIncomeCategories, category]);
 
-  // Pastikan toWallet selalu berbeda dari wallet asal
   useEffect(() => {
     if (activeWallets.length < 2) return;
     if (!toWallet || toWallet === wallet || !activeWallets.some((w) => w.name === toWallet)) {
@@ -273,7 +268,6 @@ export default function OverviewPage() {
     }
   }, [cycleRange.startDate, cycleRange.endDate]);
 
-  // Debounce teks pencarian 300ms untuk server-side query
   useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(filterSearch.trim()), 300);
     return () => clearTimeout(t);
@@ -285,7 +279,8 @@ export default function OverviewPage() {
       filterRole !== 'all' ||
       filterWallet !== 'all' ||
       filterCategory !== 'all' ||
-      filterSubCategory !== 'all'
+      filterSubCategory !== 'all' ||
+      filterTag !== 'all'
   );
 
   const isServerQueryMode = historyScope === 'all' && hasActiveFilter;
@@ -299,12 +294,12 @@ export default function OverviewPage() {
       if (filterWallet !== 'all') params.set('wallet', filterWallet);
       if (filterCategory !== 'all') params.set('category', filterCategory);
       if (filterSubCategory !== 'all') params.set('subCategory', filterSubCategory);
+      if (filterTag !== 'all') params.set('tag', filterTag);
       return params;
     },
-    [debouncedSearch, filterType, filterRole, filterWallet, filterCategory, filterSubCategory]
+    [debouncedSearch, filterType, filterRole, filterWallet, filterCategory, filterSubCategory, filterTag]
   );
 
-  // Server-side search lintas seluruh histori MongoDB ketika filter aktif pada mode Semua Bulan
   useEffect(() => {
     if (!isServerQueryMode) return;
     const controller = new AbortController();
@@ -361,7 +356,6 @@ export default function OverviewPage() {
   const activeLoadingMore = isServerQueryMode ? loadingMoreServer : loadingMore;
   const triggerLoadMore = isServerQueryMode ? loadMoreServerFeed : loadMoreFeed;
 
-  // Infinite scroll untuk daftar lintas bulan (baik feed normal maupun hasil filter server-side)
   useEffect(() => {
     const sentinel = loadMoreRef.current;
     if (!sentinel || historyScope !== 'all' || !activeHasMore) return;
@@ -385,7 +379,6 @@ export default function OverviewPage() {
     return getSubCategoriesFor(formType, category);
   }, [formType, category, getSubCategoriesFor]);
 
-  // Daftar kategori & sub-kategori untuk toolbar filter riwayat
   const allFilterCategoryNames = useMemo(() => {
     const names = new Set<string>();
     categories.forEach((c) => {
@@ -453,7 +446,6 @@ export default function OverviewPage() {
 
     setSaving(true);
     try {
-      const effectiveRole = currentUser?.isAdmin ? formRole : currentUser?.role || activeRole;
       const res = await fetch('/api/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -464,8 +456,7 @@ export default function OverviewPage() {
           subCategory: formType === 'transfer' ? '' : subCategory,
           date,
           note: note.trim(),
-          role: effectiveRole,
-          createdBy: currentUser?.isAdmin ? effectiveRole : currentUser?.name || effectiveRole,
+          tag: tag.trim().replace(/^#+/, ''),
           wallet,
           toWallet: formType === 'transfer' ? toWallet : ''
         })
@@ -476,12 +467,13 @@ export default function OverviewPage() {
       setAmountInput('');
       setNote('');
       setSubCategory('');
+      setTag('');
       await fetchDashboard({}, true);
       if (isServerQueryMode) setServerRefreshTick((n) => n + 1);
       notify(
         formType === 'transfer'
           ? `Transfer ${formatRupiah(amount)} (${wallet} → ${toWallet}) berhasil dicatat.`
-          : `Transaksi ${formatRupiah(amount)} (${effectiveRole}) berhasil dicatat.`,
+          : `Transaksi ${formatRupiah(amount)} berhasil dicatat.`,
         'success',
         'Tersimpan'
       );
@@ -532,6 +524,7 @@ export default function OverviewPage() {
     setFilterWallet('all');
     setFilterCategory('all');
     setFilterSubCategory('all');
+    setFilterTag('all');
   }
 
   const filteredTransactions = useMemo(() => {
@@ -545,8 +538,9 @@ export default function OverviewPage() {
       if (filterWallet !== 'all' && tx.wallet !== filterWallet && tx.toWallet !== filterWallet) return false;
       if (filterCategory !== 'all' && tx.category !== filterCategory) return false;
       if (filterSubCategory !== 'all' && tx.subCategory !== filterSubCategory) return false;
+      if (filterTag !== 'all' && tx.tag.toLowerCase() !== filterTag.toLowerCase()) return false;
       if (kw) {
-        const hay = `${tx.category} ${tx.subCategory || ''} ${tx.note || ''} ${tx.date} ${tx.role} ${tx.wallet} ${tx.toWallet || ''} ${getMonthFullLabel(tx.month)}`.toLowerCase();
+        const hay = `${tx.category} ${tx.subCategory || ''} ${tx.tag || ''} ${tx.note || ''} ${tx.date} ${tx.role} ${tx.wallet} ${tx.toWallet || ''} ${getMonthFullLabel(tx.month)}`.toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
@@ -562,6 +556,7 @@ export default function OverviewPage() {
     filterWallet,
     filterCategory,
     filterSubCategory,
+    filterTag,
     filterSearch
   ]);
 
@@ -583,7 +578,6 @@ export default function OverviewPage() {
     return groups;
   }, [filteredTransactions]);
 
-  // Target Pengeluaran Bulanan selalu dihitung dari pengeluaran siklus bulan terpilih (metrics.monthExpense)
   const budgetPct = budgetLimit > 0 ? Math.round((metrics.monthExpense / budgetLimit) * 100) : 0;
   const budgetRemaining = budgetLimit - metrics.monthExpense;
   const safeDailyBudget =
@@ -595,6 +589,15 @@ export default function OverviewPage() {
     () => walletBalances.filter((wb) => wb.active),
     [walletBalances]
   );
+
+  const savingRateStatus =
+    metrics.income === 0
+      ? { label: 'Belum ada pemasukan', type: 'neutral' as const }
+      : metrics.savingRate >= 20
+        ? { label: `Sehat (${metrics.savingRate}%)`, type: 'success' as const }
+        : metrics.savingRate >= 10
+          ? { label: `Cukup (${metrics.savingRate}%)`, type: 'waiting' as const }
+          : { label: metrics.savingRate < 0 ? `Defisit (${metrics.savingRate}%)` : `Perlu Hemat (${metrics.savingRate}%)`, type: 'error' as const };
 
   function renderDeltaBadge(current: number, previous: number, invertColor = false) {
     if (!previous || rangeMode === 'all') return null;
@@ -655,7 +658,7 @@ export default function OverviewPage() {
       />
 
       <FormStack>
-        {/* Peringatan kategori melebihi budget */}
+        {/* Pengingat Cerdas (Over-budget / Tagihan Rutin / Hutang Jatuh Tempo) */}
         {metrics.overBudgetCats.length > 0 && (
           <LippoAlert
             severity="warning"
@@ -669,25 +672,35 @@ export default function OverviewPage() {
           />
         )}
 
-        {/* Filter Periode & Rentang Tanggal Ringkasan */}
+        {(metrics.overdueDebtCount > 0 || metrics.pendingRecurringCount > 0) && (
+          <LippoAlert
+            severity={metrics.overdueDebtCount > 0 ? 'warning' : 'info'}
+            title="Pengingat Tagihan & Hutang"
+            description={[
+              metrics.pendingRecurringCount > 0
+                ? `${metrics.pendingRecurringCount} tagihan rutin belum dicatat bulan ini (${formatRupiah(metrics.pendingRecurringAmount)})`
+                : '',
+              metrics.overdueDebtCount > 0
+                ? `${metrics.overdueDebtCount} hutang/piutang mendekati atau melewati jatuh tempo`
+                : ''
+            ]
+              .filter(Boolean)
+              .join(' • ')}
+            action={
+              <Button component={Link} href="/hutang-rutin" size="small" variant="outlined" color="secondary">
+                Buka Hutang & Rutin
+              </Button>
+            }
+          />
+        )}
+
+        {/* Filter Periode & Rentang Tanggal Ringkasan (bersih tanpa duplikasi tombol Awal Tgl) */}
         <FormSection
           title="Filter Periode Ringkasan"
           subtitle={
             cycleStartDay > 1
               ? `Siklus bulanan dimulai setiap tanggal ${cycleStartDay} • Periode ${getMonthFullLabel(month)}: ${formatDateDisplay(cycleRange.startDate)} – ${formatDateDisplay(cycleRange.endDate)}`
               : `Default bulanan kalender (Tgl 1 s/d akhir bulan). Anda juga bisa memfilter rentang tanggal bebas.`
-          }
-          actions={
-            <Button
-              size="small"
-              variant="outlined"
-              color="secondary"
-              startIcon={<IconGear size={14} />}
-              onClick={() => setShowSettingsModal(true)}
-              sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
-            >
-              Awal Tgl {cycleStartDay}
-            </Button>
           }
         >
           <Stack
@@ -761,7 +774,7 @@ export default function OverviewPage() {
           }}
         >
           <HeroStatCard
-            label={rangeMode === 'month' ? 'Saldo Siklus Ini' : rangeMode === 'all' ? 'Saldo Semua Waktu' : 'Saldo Periode'}
+            label={rangeMode === 'month' ? 'Arus Kas Siklus Ini' : rangeMode === 'all' ? 'Arus Kas Semua Waktu' : 'Arus Kas Periode'}
             value={formatRupiah(metrics.balance)}
             subText={`${transactions.length} transaksi`}
             deltaBadge={renderDeltaBadge(metrics.balance, prevMonthSummary.balance)}
@@ -797,7 +810,109 @@ export default function OverviewPage() {
           />
         </Box>
 
-        {/* Target Pengeluaran Bulanan (selalu mengikuti siklus bulan terpilih) */}
+        {/* Strip Posisi Kekayaan Bersih, Saving, & Kesehatan Arus Kas (Saving Rate) */}
+        <Box
+          sx={{
+            display: 'grid',
+            gap: '16px',
+            gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }
+          }}
+        >
+          <Box
+            component={Link}
+            href="/dompet-saldo"
+            sx={{
+              textDecoration: 'none',
+              p: 2,
+              borderRadius: '10px',
+              bgcolor: 'var(--color-background-primary)',
+              border: '1px solid var(--color-black-400)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1.5,
+              transition: 'border-color .15s ease',
+              '&:hover': { borderColor: 'var(--color-mahogany-500)' }
+            }}
+          >
+            <Box sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Kekayaan Bersih (Net Worth)</Typography>
+              <Typography sx={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--color-text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+                {formatRupiah(metrics.netWorth)}
+              </Typography>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                Dompet {formatCompactRupiah(metrics.totalWalletBalance)} • Hutang {formatCompactRupiah(metrics.totalPayableOpen)}
+              </Typography>
+            </Box>
+            <Box sx={{ width: 40, height: 40, borderRadius: '10px', bgcolor: 'var(--color-accent-blue-background-fill)', color: 'var(--color-status-info-text)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <IconNetWorth size={20} />
+            </Box>
+          </Box>
+
+          <Box
+            component={Link}
+            href="/tabungan"
+            sx={{
+              textDecoration: 'none',
+              p: 2,
+              borderRadius: '10px',
+              bgcolor: 'var(--color-background-primary)',
+              border: '1px solid var(--color-black-400)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1.5,
+              transition: 'border-color .15s ease',
+              '&:hover': { borderColor: 'var(--color-mahogany-500)' }
+            }}
+          >
+            <Box sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Total Saving & Tabungan</Typography>
+              <Typography sx={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--color-status-success-text)', fontVariantNumeric: 'tabular-nums' }}>
+                {formatRupiah(metrics.totalSavingBalance)}
+              </Typography>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                {metrics.totalSavingTarget > 0 ? `Target ${formatRupiah(metrics.totalSavingTarget)}` : 'Buka halaman Saving →'}
+              </Typography>
+            </Box>
+            <Box sx={{ width: 40, height: 40, borderRadius: '10px', bgcolor: 'var(--color-accent-green-background-fill)', color: 'var(--color-status-success-text)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <IconPiggy size={20} />
+            </Box>
+          </Box>
+
+          <Box
+            component={Link}
+            href="/analitik"
+            sx={{
+              textDecoration: 'none',
+              p: 2,
+              borderRadius: '10px',
+              bgcolor: 'var(--color-background-primary)',
+              border: '1px solid var(--color-black-400)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 1.5,
+              transition: 'border-color .15s ease',
+              '&:hover': { borderColor: 'var(--color-mahogany-500)' }
+            }}
+          >
+            <Box sx={{ minWidth: 0 }}>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Rasio Menabung (Saving Rate)</Typography>
+              <Box sx={{ my: 0.5 }}>
+                <StatusPill label={savingRateStatus.label} type={savingRateStatus.type} />
+              </Box>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                Target ideal minimal 20% dari pemasukan
+              </Typography>
+            </Box>
+            <Box sx={{ width: 40, height: 40, borderRadius: '10px', bgcolor: 'var(--color-mahogany-200)', color: 'var(--color-mahogany-700)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <IconTrend size={20} />
+            </Box>
+          </Box>
+        </Box>
+
+        {/* Target Pengeluaran Bulanan */}
         <FormSection
           title={`Target Pengeluaran Bulanan (${getMonthFullLabel(month)})`}
           subtitle={
@@ -862,7 +977,7 @@ export default function OverviewPage() {
           <Stack spacing="20px">
             <FormSection
               title="Tambah Transaksi"
-              subtitle="Catat pengeluaran, pemasukan, atau transfer antar dompet ke MongoDB"
+              subtitle={`Otomatis dicatat oleh ${currentUser?.name || 'Anda'} (${currentUser?.role || ''})`}
             >
               <Box component="form" onSubmit={handleAddTransaction}>
                 <Stack spacing={2}>
@@ -898,49 +1013,6 @@ export default function OverviewPage() {
                         </Box>
                       );
                     })}
-                  </Box>
-
-                  {/* Role Pengisi: Admin bisa pilih siapa saja, Member otomatis atas nama akunnya */}
-                  <Box>
-                    <Typography sx={{ fontSize: '0.875rem', color: 'var(--color-text-primary)', mb: 0.5 }}>
-                      Diisi Oleh
-                    </Typography>
-                    {currentUser?.isAdmin ? (
-                      <Stack direction="row" flexWrap="wrap" gap={0.75}>
-                        {roleOptions.map((r) => {
-                          const active = formRole.toLowerCase() === r.id.toLowerCase();
-                          return (
-                            <Box
-                              key={r.id}
-                              component="button"
-                              type="button"
-                              onClick={() => setFormRole(r.id)}
-                              sx={{
-                                height: 34,
-                                px: 1.5,
-                                borderRadius: '8px',
-                                cursor: 'pointer',
-                                fontSize: '0.8125rem',
-                                fontWeight: active ? 600 : 500,
-                                border: `1px solid ${active ? r.border : 'var(--color-black-400)'}`,
-                                bgcolor: active ? r.soft : 'transparent',
-                                color: active ? r.color : 'var(--color-text-secondary)',
-                                transition: 'all .15s ease'
-                              }}
-                            >
-                              {r.label}
-                            </Box>
-                          );
-                        })}
-                      </Stack>
-                    ) : (
-                      <Stack direction="row" alignItems="center" spacing={1}>
-                        <StatusPill
-                          label={`${currentUser?.name || activeRole} (${activeRole})`}
-                          type={currentUser?.statusType || 'info'}
-                        />
-                      </Stack>
-                    )}
                   </Box>
 
                   {/* Nominal + Quick Amount Chips */}
@@ -1038,13 +1110,22 @@ export default function OverviewPage() {
                       onChange={(e) => setDate(e.target.value)}
                     />
                     <Field
-                      label="Catatan (opsional)"
-                      value={note}
-                      onChange={(e) => setNote(e.target.value)}
-                      placeholder={formType === 'transfer' ? 'Tarik tunai, top-up...' : 'Makan siang, listrik...'}
-                      inputProps={{ maxLength: 140 }}
+                      label="Tag / Event (opsional)"
+                      prefix="#"
+                      value={tag}
+                      onChange={(e) => setTag(e.target.value.replace(/^#+/, ''))}
+                      placeholder="Liburan, Proyek..."
+                      inputProps={{ maxLength: 40 }}
                     />
                   </FormRow>
+
+                  <Field
+                    label="Catatan (opsional)"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder={formType === 'transfer' ? 'Tarik tunai, top-up...' : 'Makan siang, listrik...'}
+                    inputProps={{ maxLength: 140 }}
+                  />
 
                   <Button
                     type="submit"
@@ -1065,8 +1146,8 @@ export default function OverviewPage() {
                     {saving
                       ? 'Menyimpan...'
                       : formType === 'transfer'
-                        ? `Simpan Transfer (${currentUser?.isAdmin ? formRole : activeRole})`
-                        : `Simpan ${formType === 'income' ? 'Pemasukan' : 'Pengeluaran'} (${currentUser?.isAdmin ? formRole : activeRole})`}
+                        ? 'Simpan Transfer'
+                        : `Simpan ${formType === 'income' ? 'Pemasukan' : 'Pengeluaran'}`}
                   </Button>
                 </Stack>
               </Box>
@@ -1076,13 +1157,11 @@ export default function OverviewPage() {
             {activeWalletBalances.length > 0 && (
               <FormSection
                 title="Saldo Aktual Dompet"
-                subtitle={`Total gabungan semua dompet aktif: ${formatRupiah(metrics.totalWalletBalance)}`}
+                subtitle={`Total gabungan: ${formatRupiah(metrics.totalWalletBalance)}`}
                 actions={
-                  currentUser?.isAdmin ? (
-                    <Button component={Link} href="/master-data" size="small" variant="outlined" color="secondary">
-                      Kelola
-                    </Button>
-                  ) : undefined
+                  <Button component={Link} href="/dompet-saldo" size="small" variant="outlined" color="secondary">
+                    Detail & Sesuaikan
+                  </Button>
                 }
               >
                 <Stack spacing={1}>
@@ -1124,54 +1203,56 @@ export default function OverviewPage() {
               </FormSection>
             )}
 
-            {/* Ringkasan per Anggota */}
-            <FormSection title="Ringkasan per Anggota" subtitle={`Berdasarkan periode: ${periodLabel}`}>
-              <Stack spacing={1.25}>
-                {metrics.roleSummary.map((r) => (
-                  <Box
-                    key={r.id}
-                    sx={{
-                      p: 1.5,
-                      borderRadius: '8px',
-                      border: '1px solid var(--color-black-400)',
-                      bgcolor: 'var(--color-black-200)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 1.5
-                    }}
-                  >
-                    <Stack spacing={0.25}>
-                      <Stack direction="row" alignItems="center" spacing={1}>
-                        <StatusPill label={r.label} type={r.statusType} size="small" />
-                        <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                          {r.count} transaksi
+            {/* Ringkasan per Anggota (hanya dari user aktif & transaksi nyata) */}
+            {metrics.roleSummary.length > 0 && (
+              <FormSection title="Ringkasan per Anggota" subtitle={`Berdasarkan periode: ${periodLabel}`}>
+                <Stack spacing={1.25}>
+                  {metrics.roleSummary.map((r) => (
+                    <Box
+                      key={r.id}
+                      sx={{
+                        p: 1.5,
+                        borderRadius: '8px',
+                        border: '1px solid var(--color-black-400)',
+                        bgcolor: 'var(--color-black-200)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 1.5
+                      }}
+                    >
+                      <Stack spacing={0.25}>
+                        <Stack direction="row" alignItems="center" spacing={1}>
+                          <StatusPill label={r.label} type={r.statusType} size="small" />
+                          <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                            {r.count} transaksi
+                          </Typography>
+                        </Stack>
+                        <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-status-success-text)' }}>
+                          Masuk: {formatRupiah(r.income)}
                         </Typography>
                       </Stack>
-                      <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-status-success-text)' }}>
-                        Masuk: {formatRupiah(r.income)}
-                      </Typography>
-                    </Stack>
-                    <Box sx={{ textAlign: 'right' }}>
-                      <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Keluar</Typography>
-                      <Typography
-                        sx={{
-                          fontSize: '0.9375rem',
-                          fontWeight: 700,
-                          color: 'var(--color-status-error-text)',
-                          fontVariantNumeric: 'tabular-nums'
-                        }}
-                      >
-                        {formatRupiah(r.expense)}
-                      </Typography>
+                      <Box sx={{ textAlign: 'right' }}>
+                        <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Keluar</Typography>
+                        <Typography
+                          sx={{
+                            fontSize: '0.9375rem',
+                            fontWeight: 700,
+                            color: 'var(--color-status-error-text)',
+                            fontVariantNumeric: 'tabular-nums'
+                          }}
+                        >
+                          {formatRupiah(r.expense)}
+                        </Typography>
+                      </Box>
                     </Box>
-                  </Box>
-                ))}
-              </Stack>
-            </FormSection>
+                  ))}
+                </Stack>
+              </FormSection>
+            )}
           </Stack>
 
-          {/* KOLOM KANAN: Riwayat Transaksi Lintas Bulan + Pencarian Server-Side */}
+          {/* KOLOM KANAN: Riwayat Transaksi */}
           <FormSection
             title="Riwayat Transaksi"
             subtitle={
@@ -1228,7 +1309,7 @@ export default function OverviewPage() {
               </Box>
             }
           >
-            {/* Toolbar Pencarian & Filter (termasuk Kategori & Sub-Kategori) */}
+            {/* Toolbar Pencarian & Filter */}
             <Stack spacing={1.25}>
               <Box
                 sx={{
@@ -1239,7 +1320,7 @@ export default function OverviewPage() {
               >
                 <Field
                   size="small"
-                  placeholder="Cari catatan, kategori, sub, dompet..."
+                  placeholder="Cari catatan, kategori, tag, dompet..."
                   value={filterSearch}
                   onChange={(e) => setFilterSearch(e.target.value)}
                   startIcon={<IconSearch size={15} color="var(--color-text-secondary)" />}
@@ -1309,6 +1390,20 @@ export default function OverviewPage() {
                     />
                   </Box>
                 )}
+                {availableTags.length > 0 && (
+                  <Box sx={{ flex: 1 }}>
+                    <Field
+                      type="select"
+                      size="small"
+                      value={filterTag}
+                      onChange={(e) => setFilterTag(e.target.value)}
+                      options={[
+                        { value: 'all', label: 'Semua Tag / Event' },
+                        ...availableTags.map((t) => ({ value: t, label: `#${t}` }))
+                      ]}
+                    />
+                  </Box>
+                )}
                 {hasActiveFilter && (
                   <Button
                     size="small"
@@ -1318,13 +1413,13 @@ export default function OverviewPage() {
                     onClick={resetAllFilters}
                     sx={{ minHeight: 36, whiteSpace: 'nowrap', flexShrink: 0 }}
                   >
-                    Reset Filter
+                    Reset
                   </Button>
                 )}
               </Stack>
             </Stack>
 
-            {/* Daftar Transaksi Bergaya Mobile-Banking dengan Sticky Month Header */}
+            {/* Daftar Transaksi */}
             {searchingServer ? (
               <Box sx={{ py: 6, textAlign: 'center' }}>
                 <CircularProgress size={26} color="secondary" />
@@ -1358,7 +1453,7 @@ export default function OverviewPage() {
                 ref={feedScrollRef}
                 className="lippo-scroll"
                 sx={{
-                  maxHeight: 720,
+                  maxHeight: 740,
                   overflowY: 'auto',
                   borderRadius: '8px',
                   border: '1px solid var(--color-black-400)',
@@ -1367,7 +1462,6 @@ export default function OverviewPage() {
               >
                 {groupedHistory.map((group) => (
                   <Box key={group.month}>
-                    {/* Sticky Month Divider Header */}
                     <Box
                       sx={{
                         position: 'sticky',
@@ -1404,7 +1498,6 @@ export default function OverviewPage() {
                       </Stack>
                     </Box>
 
-                    {/* Transaction Rows */}
                     {group.items.map((tx) => {
                       const dp = parseDateParts(tx.date);
                       const roleMeta = getRoleMeta(tx.role, users);
@@ -1427,7 +1520,6 @@ export default function OverviewPage() {
                             '&:hover': { bgcolor: 'var(--lippo-table-hover, var(--color-black-200))' }
                           }}
                         >
-                          {/* Stacked Date Column */}
                           <Box
                             sx={{
                               width: 46,
@@ -1438,14 +1530,7 @@ export default function OverviewPage() {
                               borderRight: '1px solid var(--color-black-400)'
                             }}
                           >
-                            <Typography
-                              sx={{
-                                fontSize: '1.125rem',
-                                fontWeight: 700,
-                                color: 'var(--color-text-secondary)',
-                                fontVariantNumeric: 'tabular-nums'
-                              }}
-                            >
+                            <Typography sx={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--color-text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
                               {dp.day}
                             </Typography>
                             <Typography sx={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
@@ -1456,7 +1541,6 @@ export default function OverviewPage() {
                             </Typography>
                           </Box>
 
-                          {/* Detail Transaksi */}
                           <Box sx={{ flexGrow: 1, minWidth: 0 }}>
                             <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.75} sx={{ mb: 0.35 }}>
                               <Typography
@@ -1474,6 +1558,20 @@ export default function OverviewPage() {
                               </Typography>
                               <StatusPill label={roleMeta.label} type={roleMeta.statusType} size="small" />
                               {isTransfer && <StatusPill label="Transfer" type="info" size="small" />}
+                              {tx.tag && (
+                                <Chip
+                                  size="small"
+                                  label={`#${tx.tag}`}
+                                  onClick={() => setFilterTag(tx.tag)}
+                                  sx={{
+                                    height: 20,
+                                    fontSize: '0.6875rem',
+                                    bgcolor: 'var(--color-black-300)',
+                                    color: 'var(--color-text-secondary)',
+                                    fontWeight: 600
+                                  }}
+                                />
+                              )}
                             </Stack>
                             <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.5}>
                               {isTransfer ? (
@@ -1495,7 +1593,6 @@ export default function OverviewPage() {
                             </Stack>
                           </Box>
 
-                          {/* Nominal & Aksi Edit / Hapus (berdasarkan hak akses) */}
                           <Stack alignItems="flex-end" spacing={0.5} sx={{ flexShrink: 0 }}>
                             <Typography
                               sx={{
@@ -1555,7 +1652,6 @@ export default function OverviewPage() {
                   </Box>
                 ))}
 
-                {/* Infinite scroll sentinel & Load More */}
                 {historyScope === 'all' && activeHasMore && (
                   <Box ref={loadMoreRef} sx={{ p: 2, textAlign: 'center' }}>
                     <Button size="small" variant="outlined" color="secondary" onClick={triggerLoadMore} disabled={activeLoadingMore}>
@@ -1569,7 +1665,6 @@ export default function OverviewPage() {
         </Box>
       </FormStack>
 
-      {/* Modals Baku */}
       <EditTransactionModal
         transaction={editingTx}
         onSave={handleSaveEdit}

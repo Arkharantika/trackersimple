@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAuth } from '@/lib/auth';
-import { normalizeRole } from '@/lib/constants';
+import { SAVING_CATEGORIES } from '@/lib/constants';
+import { serializeGoal } from '@/lib/serializers';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,15 +12,7 @@ export async function GET() {
 
     const docs = await db.collection('goals').find({}).sort({ createdAt: -1 }).toArray();
     return NextResponse.json({
-      goals: docs.map((doc) => ({
-        id: doc._id.toString(),
-        title: doc.title || '',
-        targetAmount: Math.round(Number(doc.targetAmount) || 0),
-        currentAmount: Math.round(Number(doc.currentAmount) || 0),
-        deadline: doc.deadline || '',
-        ownerRole: normalizeRole(doc.ownerRole, 'Suami'),
-        note: doc.note || ''
-      }))
+      goals: docs.map(serializeGoal)
     });
   } catch (err) {
     return NextResponse.json(
@@ -36,31 +29,46 @@ export async function POST(request) {
 
     const body = await request.json();
     const title = String(body.title || '').trim().slice(0, 80);
+    const category = String(body.category || '').trim().slice(0, 50) || SAVING_CATEGORIES[0];
+    const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '').trim())
+      ? String(body.color).trim()
+      : '#2E7D5B';
     const targetAmount = Math.round(Number(body.targetAmount) || 0);
     const currentAmount = Math.max(0, Math.round(Number(body.currentAmount) || 0));
-    const deadline = String(body.deadline || '').trim();
-    const ownerRole = normalizeRole(body.ownerRole || user.role, user.role);
+    const deadline = /^\d{4}-\d{2}-\d{2}$/.test(String(body.deadline || '').trim())
+      ? String(body.deadline).trim()
+      : '';
     const note = String(body.note || '').trim().slice(0, 120);
 
     if (!title) {
-      return NextResponse.json({ error: 'Nama target tabungan wajib diisi.' }, { status: 400 });
+      return NextResponse.json({ error: 'Nama kantong tabungan wajib diisi.' }, { status: 400 });
     }
     if (targetAmount <= 0 || !Number.isFinite(targetAmount)) {
       return NextResponse.json({ error: 'Nominal target harus lebih dari 0.' }, { status: 400 });
     }
 
+    const now = new Date().toISOString();
     const doc = {
       title,
+      category,
+      color,
       targetAmount,
       currentAmount,
       deadline,
-      ownerRole,
+      ownerRole: user.role,
+      userId: user.id,
+      createdBy: user.name,
       note,
-      createdAt: new Date().toISOString()
+      history: [],
+      createdAt: now,
+      updatedAt: now
     };
 
     const result = await db.collection('goals').insertOne(doc);
-    return NextResponse.json({ id: result.insertedId.toString(), ...doc }, { status: 201 });
+    return NextResponse.json(
+      { goal: serializeGoal({ _id: result.insertedId, ...doc }) },
+      { status: 201 }
+    );
   } catch (err) {
     return NextResponse.json(
       { error: err.message || 'Gagal menyimpan target tabungan.' },

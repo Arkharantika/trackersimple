@@ -8,7 +8,12 @@ import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { ChartPieSlice as IconChart, DownloadSimple as IconDownload, Wallet as IconWallet } from '@phosphor-icons/react';
+import {
+  ChartPieSlice as IconChart,
+  DownloadSimple as IconDownload,
+  Tag as IconTag,
+  Wallet as IconWallet
+} from '@phosphor-icons/react';
 
 import PageHeader from 'ui-component/extended/PageHeader';
 import { FormSection, FormStack } from 'ui-component/extended/FormLayout';
@@ -60,7 +65,6 @@ export default function AnalitikPage() {
     return map;
   }, [categories]);
 
-  // Breakdown kategori & sub-kategori pengeluaran
   const categoryBreakdown = useMemo(() => {
     const map: Record<string, { amount: number; subs: Record<string, number> }> = {};
     let totalExp = 0;
@@ -99,7 +103,20 @@ export default function AnalitikPage() {
     return categoryBreakdown.list.find((c) => c.category === selectedCategory) || categoryBreakdown.list[0];
   }, [categoryBreakdown.list, selectedCategory]);
 
-  // Pengeluaran harian
+  // Breakdown per Event / Tag
+  const tagBreakdown = useMemo(() => {
+    const map: Record<string, { tag: string; expense: number; income: number; count: number }> = {};
+    transactions.forEach((tx) => {
+      if (!tx.tag) return;
+      const key = tx.tag.toLowerCase();
+      if (!map[key]) map[key] = { tag: tx.tag, expense: 0, income: 0, count: 0 };
+      map[key].count += 1;
+      if (tx.type === 'expense') map[key].expense += tx.amount;
+      else if (tx.type === 'income') map[key].income += tx.amount;
+    });
+    return Object.values(map).sort((a, b) => b.expense - a.expense);
+  }, [transactions]);
+
   const dailyExpense = useMemo(() => {
     const byDate: Record<string, number> = {};
     transactions.forEach((tx) => {
@@ -118,7 +135,6 @@ export default function AnalitikPage() {
     };
   }, [transactions]);
 
-  // Breakdown per dompet (gabungan periode + saldo aktual)
   const walletBreakdown = useMemo(() => {
     const balanceMap = Object.fromEntries(walletBalances.map((wb) => [wb.wallet, wb]));
     const map: Record<
@@ -176,12 +192,13 @@ export default function AnalitikPage() {
   }, [transactions, activeWallets, walletBalances]);
 
   const totalFamilyExpense = metrics.expense;
+  const savingRatePct = Math.max(0, Math.min(100, metrics.savingRate));
 
   return (
     <>
       <PageHeader
         title="Analitik & Grafik"
-        description={`Visualisasi arus kas, kategori & sub-kategori, anggota keluarga, dan saldo dompet — ${periodLabel}`}
+        description={`Kesehatan arus kas, tren 6 siklus, kategori & sub-kategori, event/tag, dan saldo dompet — ${periodLabel}`}
         actions={
           <Button
             size="small"
@@ -197,56 +214,121 @@ export default function AnalitikPage() {
       />
 
       <FormStack>
-        {/* Pengeluaran & Pemasukan per Anggota Keluarga */}
-        <FormSection title="Kontribusi per Anggota / Role" subtitle={`Periode: ${periodLabel}`}>
-          <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' } }}>
-            {metrics.roleSummary.map((r) => {
-              const sharePct = totalFamilyExpense > 0 ? Math.round((r.expense / totalFamilyExpense) * 100) : 0;
-              return (
-                <Box
-                  key={r.id}
-                  sx={{
-                    p: 2,
-                    borderRadius: '8px',
-                    border: '1px solid var(--color-black-400)',
-                    bgcolor: 'var(--color-black-200)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 1.5
-                  }}
-                >
-                  <Stack direction="row" justifyContent="space-between" alignItems="center">
-                    <StatusPill label={r.label} type={r.statusType} />
-                    <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                      {r.count} transaksi
-                    </Typography>
-                  </Stack>
-
-                  <Stack spacing={0.5}>
-                    <Stack direction="row" justifyContent="space-between">
-                      <Typography sx={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>Pengeluaran</Typography>
-                      <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-status-error-text)' }}>
-                        {formatRupiah(r.expense)}
-                      </Typography>
-                    </Stack>
-                    <Stack direction="row" justifyContent="space-between">
-                      <Typography sx={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>Pemasukan</Typography>
-                      <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-status-success-text)' }}>
-                        {formatRupiah(r.income)}
-                      </Typography>
-                    </Stack>
-                  </Stack>
-
-                  <LippoLinearProgress label="Porsi Pengeluaran Keluarga" value={sharePct} />
-                </Box>
-              );
-            })}
+        {/* Kesehatan Keuangan & Net Worth Ringkas */}
+        <FormSection
+          title="Kesehatan Arus Kas & Kekayaan Bersih"
+          subtitle="Benchmark rasio menabung (Saving Rate) sehat minimal 20% dari total pemasukan periode."
+          actions={
+            <StatusPill
+              label={
+                metrics.income === 0
+                  ? 'Belum ada pemasukan'
+                  : metrics.savingRate >= 20
+                    ? `Sehat (${metrics.savingRate}%)`
+                    : metrics.savingRate >= 10
+                      ? `Cukup (${metrics.savingRate}%)`
+                      : `Perhatian (${metrics.savingRate}%)`
+              }
+              type={
+                metrics.income === 0
+                  ? 'neutral'
+                  : metrics.savingRate >= 20
+                    ? 'success'
+                    : metrics.savingRate >= 10
+                      ? 'waiting'
+                      : 'error'
+              }
+            />
+          }
+        >
+          <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(4, minmax(0, 1fr))' } }}>
+            <Box sx={{ p: 1.75, borderRadius: '8px', bgcolor: 'var(--color-black-200)', border: '1px solid var(--color-black-400)' }}>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Kekayaan Bersih (Net Worth)</Typography>
+              <Typography sx={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--color-text-primary)', mt: 0.5 }}>
+                {formatRupiah(metrics.netWorth)}
+              </Typography>
+            </Box>
+            <Box sx={{ p: 1.75, borderRadius: '8px', bgcolor: 'var(--color-black-200)', border: '1px solid var(--color-black-400)' }}>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Total Saldo Dompet</Typography>
+              <Typography sx={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--color-text-primary)', mt: 0.5 }}>
+                {formatRupiah(metrics.totalWalletBalance)}
+              </Typography>
+            </Box>
+            <Box sx={{ p: 1.75, borderRadius: '8px', bgcolor: 'var(--color-black-200)', border: '1px solid var(--color-black-400)' }}>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Total Dana Saving</Typography>
+              <Typography sx={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--color-status-success-text)', mt: 0.5 }}>
+                {formatRupiah(metrics.totalSavingBalance)}
+              </Typography>
+            </Box>
+            <Box sx={{ p: 1.75, borderRadius: '8px', bgcolor: 'var(--color-black-200)', border: '1px solid var(--color-black-400)' }}>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>Hutang Aktif</Typography>
+              <Typography sx={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--color-status-error-text)', mt: 0.5 }}>
+                {formatRupiah(metrics.totalPayableOpen)}
+              </Typography>
+            </Box>
           </Box>
+          {metrics.income > 0 && (
+            <Box sx={{ mt: 1.5 }}>
+              <LippoLinearProgress
+                label={`Saving Rate Periode (${metrics.savingRate}%)`}
+                value={savingRatePct}
+                error={metrics.savingRate < 0 ? 'Pengeluaran melebihi pemasukan pada periode ini.' : undefined}
+              />
+            </Box>
+          )}
         </FormSection>
+
+        {/* Pengeluaran & Pemasukan per Anggota */}
+        {metrics.roleSummary.length > 0 && (
+          <FormSection title="Kontribusi per Anggota / Role" subtitle={`Periode: ${periodLabel}`}>
+            <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' } }}>
+              {metrics.roleSummary.map((r) => {
+                const sharePct = totalFamilyExpense > 0 ? Math.round((r.expense / totalFamilyExpense) * 100) : 0;
+                return (
+                  <Box
+                    key={r.id}
+                    sx={{
+                      p: 2,
+                      borderRadius: '8px',
+                      border: '1px solid var(--color-black-400)',
+                      bgcolor: 'var(--color-black-200)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 1.5
+                    }}
+                  >
+                    <Stack direction="row" justifyContent="space-between" alignItems="center">
+                      <StatusPill label={r.label} type={r.statusType} />
+                      <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                        {r.count} transaksi
+                      </Typography>
+                    </Stack>
+
+                    <Stack spacing={0.5}>
+                      <Stack direction="row" justifyContent="space-between">
+                        <Typography sx={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>Pengeluaran</Typography>
+                        <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-status-error-text)' }}>
+                          {formatRupiah(r.expense)}
+                        </Typography>
+                      </Stack>
+                      <Stack direction="row" justifyContent="space-between">
+                        <Typography sx={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>Pemasukan</Typography>
+                        <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-status-success-text)' }}>
+                          {formatRupiah(r.income)}
+                        </Typography>
+                      </Stack>
+                    </Stack>
+
+                    <LippoLinearProgress label="Porsi Pengeluaran Keluarga" value={sharePct} />
+                  </Box>
+                );
+              })}
+            </Box>
+          </FormSection>
+        )}
 
         {/* Grafik 6 Bulan + Donut Kategori & Sub-Kategori */}
         <Box sx={{ display: 'grid', gap: '20px', gridTemplateColumns: { xs: '1fr', lg: '1.35fr 1fr' } }}>
-          {/* Tren 6 Bulan */}
           <FormSection
             title="Tren 6 Siklus Terakhir"
             subtitle="Perbandingan total pemasukan dan pengeluaran per siklus bulanan (tidak termasuk transfer)"
@@ -297,7 +379,6 @@ export default function AnalitikPage() {
             )}
           </FormSection>
 
-          {/* Distribusi Kategori + Rincian Sub-Kategori */}
           <FormSection
             title="Distribusi Kategori & Sub-Kategori"
             subtitle={`Total pengeluaran: ${formatRupiah(categoryBreakdown.totalExp)} • Klik kategori untuk rincian sub-kategori`}
@@ -393,7 +474,6 @@ export default function AnalitikPage() {
                   })}
                 </Box>
 
-                {/* Rincian Sub-Kategori untuk kategori yang dipilih */}
                 {activeCategoryDetail && activeCategoryDetail.subList.length > 0 && (
                   <Box
                     sx={{
@@ -428,6 +508,48 @@ export default function AnalitikPage() {
             )}
           </FormSection>
         </Box>
+
+        {/* Rekap Event / Tag (jika ada transaksi bertag) */}
+        {tagBreakdown.length > 0 && (
+          <FormSection
+            title="Rekap per Event / Tag"
+            subtitle="Pantau total pengeluaran proyek khusus, liburan, atau acara bertag (#Tag)"
+          >
+            <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', md: 'repeat(3, 1fr)' } }}>
+              {tagBreakdown.map((item) => (
+                <Box
+                  key={item.tag}
+                  sx={{
+                    p: 1.75,
+                    borderRadius: '8px',
+                    border: '1px solid var(--color-black-400)',
+                    bgcolor: 'var(--color-black-200)'
+                  }}
+                >
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
+                    <Stack direction="row" spacing={0.75} alignItems="center">
+                      <IconTag size={15} color="var(--color-mahogany-700)" />
+                      <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                        #{item.tag}
+                      </Typography>
+                    </Stack>
+                    <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                      {item.count} tx
+                    </Typography>
+                  </Stack>
+                  <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-status-error-text)' }}>
+                    Keluar: {formatRupiah(item.expense)}
+                  </Typography>
+                  {item.income > 0 && (
+                    <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-status-success-text)' }}>
+                      Masuk: {formatRupiah(item.income)}
+                    </Typography>
+                  )}
+                </Box>
+              ))}
+            </Box>
+          </FormSection>
+        )}
 
         {/* Pengeluaran Harian + Breakdown & Saldo Dompet */}
         <Box sx={{ display: 'grid', gap: '20px', gridTemplateColumns: { xs: '1fr', lg: '1.35fr 1fr' } }}>

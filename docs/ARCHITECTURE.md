@@ -26,11 +26,12 @@ MongoDB Atlas (Cluster0 — database default: paradisa_tracker)
   ├── users          (akun PIN 6 digit, role, isAdmin, statusType, active)
   ├── categories     (master kategori pengeluaran/pemasukan + subCategories)
   ├── wallets        (master dompet/rekening + initialBalance)
-  ├── transactions   (expense, income, transfer + subCategory, toWallet, userId)
+  ├── transactions   (expense, income, transfer + subCategory, tag, toWallet, userId)
   ├── budgets
   ├── settings
   ├── recurring
-  └── goals
+  ├── goals          (kantong saving + category, color, history[] setor/tarik)
+  └── debts          (hutang/piutang + dueDate, status, payments[] cicilan)
 ```
 
 ### Mengapa State Dipusatkan di `TrackerContext`?
@@ -156,9 +157,12 @@ Semua route memakai `export const dynamic = 'force-dynamic';` agar tidak pernah 
 | `/api/settings` | `GET` / `PUT` | JSON: `{ cycleStartDay }` | Ambil / simpan `cycleStartDay` (`1..31`) ke `settings` (`key: 'app_settings'`). |
 | `/api/recurring` | `GET` / `POST` | JSON: `{ title, type, amount, category, subCategory?, wallet, role, dayOfMonth }` | Daftar & tambah template rutin (mendukung `subCategory`). |
 | `/api/recurring/[id]` | `PATCH` / `DELETE` | Path param `id` | Edit atau hapus template rutin. |
-| `/api/goals` | `GET` / `POST` | JSON: `{ title, targetAmount, currentAmount?, deadline?, ownerRole, note? }` | Daftar & buat target tabungan baru. |
-| `/api/goals/[id]` | `PATCH` / `DELETE` | JSON: `{ addAmount }` atau edit penuh | Atomic `$inc` untuk `+ Nabung`, edit penuh, atau hapus target. |
-| `/api/export` | `GET` | Query: `month`, `rangeMode`, `startDate?`, `endDate?` | Runtime `nodejs`. Membuat file `.xlsx` 4 sheet (`Transaksi` termasuk `Sub-Kategori` & `Transfer`, `Ringkasan` termasuk Saldo Aktual Dompet, `Budget Kategori`, `Target Tabungan`). |
+| `/api/goals` | `GET` / `POST` | JSON: `{ title, category?, color?, targetAmount, currentAmount?, deadline?, note? }` | Daftar & buat kantong saving baru. |
+| `/api/goals/[id]` | `PATCH` / `DELETE` | JSON: `{ addAmount, wallet?, recordTransaction? }` atau `{ withdrawAmount, wallet?, recordTransaction? }` atau edit penuh | Setor (`+`), tarik (`-`) dengan pencatatan `history[]` + opsional mutasi dompet, edit penuh, atau hapus kantong. |
+| `/api/debts` | `GET` / `POST` | JSON: `{ type, person, title, totalAmount, paidAmount?, dueDate?, note? }` | Daftar & catat hutang (`payable`) atau piutang (`receivable`). |
+| `/api/debts/[id]` | `PATCH` / `DELETE` | JSON: `{ paymentAmount, wallet?, recordTransaction? }` atau edit penuh | Catat cicilan/pelunasan (opsional masuk mutasi dompet), edit, atau hapus catatan hutang/piutang. |
+| `/api/wallets/adjust` | `POST` | JSON: `{ wallet, targetBalance, note? }` | Penyesuaian saldo (*balance reconciliation*): otomatis membuat transaksi `Penyesuaian Saldo` sebesar selisih saldo aktual vs saldo sebenarnya. |
+| `/api/export` | `GET` | Query: `month`, `rangeMode`, `startDate?`, `endDate?` | Runtime `nodejs`. Membuat file `.xlsx` **6 sheet** (`Transaksi`, `Ringkasan & Net Worth`, `Saldo Dompet`, `Budget Kategori`, `Saving & Tabungan`, `Hutang & Piutang`). |
 
 ---
 

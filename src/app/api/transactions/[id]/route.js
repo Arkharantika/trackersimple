@@ -8,7 +8,6 @@ export const dynamic = 'force-dynamic';
 function canModifyDoc(user, doc) {
   if (user.isAdmin) return true;
   if (doc.userId) return String(doc.userId) === String(user.id);
-  // Fallback kompatibilitas transaksi lama sebelum sistem userId
   return normalizeRole(doc.role || doc.createdBy, '').toLowerCase() === String(user.role || '').toLowerCase();
 }
 
@@ -45,15 +44,9 @@ export async function PATCH(request, { params }) {
       type === 'transfer' ? '' : String(body.subCategory || '').trim().slice(0, 60);
     const date = String(body.date || '').trim();
     const note = String(body.note || '').trim().slice(0, 140);
+    const tag = String(body.tag ?? existing.tag ?? '').trim().replace(/^#+/, '').slice(0, 40);
     const wallet = normalizeWallet(body.wallet);
     const toWallet = type === 'transfer' ? normalizeWallet(body.toWallet) : '';
-
-    const role = user.isAdmin
-      ? normalizeRole(body.role || existing.role || user.role, user.role)
-      : existing.role || user.role;
-    const createdBy = user.isAdmin
-      ? String(body.createdBy || role).trim().slice(0, 40) || role
-      : existing.createdBy || user.name;
 
     if (amount <= 0 || !Number.isFinite(amount)) {
       return NextResponse.json({ error: 'Nominal harus lebih dari 0.' }, { status: 400 });
@@ -73,6 +66,7 @@ export async function PATCH(request, { params }) {
       }
     }
 
+    // Pertahankan pemilik asli transaksi (tidak perlu ganti role manual saat edit)
     const updateFields = {
       date,
       month: date.slice(0, 7),
@@ -81,10 +75,9 @@ export async function PATCH(request, { params }) {
       subCategory,
       amount,
       note,
-      role,
+      tag,
       wallet,
       toWallet,
-      createdBy,
       updatedAt: new Date().toISOString()
     };
 

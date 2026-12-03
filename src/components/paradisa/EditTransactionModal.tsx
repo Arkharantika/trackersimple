@@ -29,10 +29,9 @@ export interface EditTransactionPayload {
   subCategory: string;
   date: string;
   note: string;
-  role: string;
+  tag: string;
   wallet: string;
   toWallet: string;
-  createdBy: string;
 }
 
 interface EditTransactionModalProps {
@@ -43,12 +42,10 @@ interface EditTransactionModalProps {
 
 export default function EditTransactionModal({ transaction, onSave, onClose }: EditTransactionModalProps) {
   const {
-    currentUser,
     users,
     activeExpenseCategories,
     activeIncomeCategories,
     activeWallets,
-    roleOptions,
     getSubCategoriesFor
   } = useTracker();
 
@@ -57,10 +54,10 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
   const [category, setCategory] = useState('');
   const [subCategory, setSubCategory] = useState('');
   const [date, setDate] = useState('');
-  const [role, setRole] = useState('Suami');
   const [wallet, setWallet] = useState('');
   const [toWallet, setToWallet] = useState('');
   const [note, setNote] = useState('');
+  const [tag, setTag] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -77,12 +74,12 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
     );
     setSubCategory(t === 'transfer' ? '' : transaction.subCategory || '');
     setDate(transaction.date || '');
-    setRole(transaction.role || currentUser?.role || 'Suami');
     setWallet(transaction.wallet || activeWallets[0]?.name || '');
     setToWallet(transaction.toWallet || activeWallets.find((w) => w.name !== transaction.wallet)?.name || '');
     setNote(transaction.note || '');
+    setTag(transaction.tag || '');
     setError('');
-  }, [transaction, activeExpenseCategories, activeWallets, currentUser?.role]);
+  }, [transaction, activeExpenseCategories, activeWallets]);
 
   const activeCatsForType = useMemo(
     () => (type === 'income' ? activeIncomeCategories : activeExpenseCategories),
@@ -120,10 +117,10 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
         category !== transaction.category ||
         subCategory !== (transaction.subCategory || '') ||
         date !== transaction.date ||
-        role !== transaction.role ||
         wallet !== transaction.wallet ||
         toWallet !== (transaction.toWallet || '') ||
-        note.trim() !== (transaction.note || '').trim())
+        note.trim() !== (transaction.note || '').trim() ||
+        tag.trim() !== (transaction.tag || '').trim())
   );
 
   function handleTypeChange(nextType: TxType) {
@@ -139,11 +136,6 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
     }
     const list = nextType === 'income' ? activeIncomeCategories : activeExpenseCategories;
     const nextCat = list.some((c) => c.name === category) ? category : list[0]?.name || 'Lainnya';
-    setCategory(nextCat);
-    setSubCategory('');
-  }
-
-  function handleCategoryChange(nextCat: string) {
     setCategory(nextCat);
     setSubCategory('');
   }
@@ -180,10 +172,9 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
         subCategory: type === 'transfer' ? '' : subCategory,
         date,
         note: note.trim(),
-        role,
+        tag: tag.trim().replace(/^#+/, ''),
         wallet,
-        toWallet: type === 'transfer' ? toWallet : '',
-        createdBy: role
+        toWallet: type === 'transfer' ? toWallet : ''
       });
     } catch (err: any) {
       setError(err?.message || 'Gagal memperbarui transaksi.');
@@ -192,7 +183,7 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
     }
   }
 
-  const roleMeta = getRoleMeta(role, users);
+  const ownerMeta = transaction ? getRoleMeta(transaction.role, users) : null;
 
   return (
     <LippoDialog
@@ -220,7 +211,28 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
       }
     >
       <Stack spacing={2}>
-        {/* Tipe Transaksi (Pengeluaran / Pemasukan / Transfer) */}
+        {/* Info pencatat read-only */}
+        {transaction && ownerMeta && (
+          <Stack
+            direction="row"
+            justifyContent="space-between"
+            alignItems="center"
+            sx={{
+              px: 1.5,
+              py: 1,
+              borderRadius: '8px',
+              bgcolor: 'var(--color-black-200)',
+              border: '1px solid var(--color-black-400)'
+            }}
+          >
+            <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+              Dicatat oleh: <strong style={{ color: 'var(--color-text-primary)' }}>{transaction.createdBy || transaction.role}</strong>
+            </Typography>
+            <StatusPill label={ownerMeta.label} type={ownerMeta.statusType} size="small" />
+          </Stack>
+        )}
+
+        {/* Tipe Transaksi */}
         <Box>
           <Typography sx={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--color-text-primary)', mb: 0.75 }}>
             Tipe Transaksi
@@ -259,44 +271,6 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
           </Box>
         </Box>
 
-        {/* Role Pengisi: Admin bisa pilih, Member tetap terkunci ke role-nya */}
-        <Box>
-          <Typography sx={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--color-text-primary)', mb: 0.75 }}>
-            Diisi Oleh (Anggota Keluarga)
-          </Typography>
-          {currentUser?.isAdmin ? (
-            <Stack direction="row" flexWrap="wrap" gap={0.75}>
-              {roleOptions.map((r) => {
-                const active = role.toLowerCase() === r.id.toLowerCase();
-                return (
-                  <Box
-                    key={r.id}
-                    component="button"
-                    type="button"
-                    onClick={() => setRole(r.id)}
-                    sx={{
-                      height: 34,
-                      px: 1.5,
-                      borderRadius: '8px',
-                      cursor: 'pointer',
-                      fontSize: '0.8125rem',
-                      fontWeight: active ? 600 : 500,
-                      border: `1px solid ${active ? r.border : 'var(--color-black-400)'}`,
-                      bgcolor: active ? r.soft : 'transparent',
-                      color: active ? r.color : 'var(--color-text-secondary)',
-                      transition: 'all .15s ease'
-                    }}
-                  >
-                    {r.label}
-                  </Box>
-                );
-              })}
-            </Stack>
-          ) : (
-            <StatusPill label={roleMeta.label} type={roleMeta.statusType} />
-          )}
-        </Box>
-
         <Field
           label="Nominal"
           required
@@ -331,7 +305,10 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
                 type="select"
                 label="Kategori"
                 value={category}
-                onChange={(e) => handleCategoryChange(e.target.value)}
+                onChange={(e) => {
+                  setCategory(e.target.value);
+                  setSubCategory('');
+                }}
                 options={categoryOptions}
               />
               <Field
@@ -367,13 +344,22 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
             onChange={(e) => setDate(e.target.value)}
           />
           <Field
-            label="Catatan"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="Contoh: Belanja sayur, bensin..."
-            inputProps={{ maxLength: 140 }}
+            label="Tag / Event (opsional)"
+            prefix="#"
+            value={tag}
+            onChange={(e) => setTag(e.target.value.replace(/^#+/, ''))}
+            placeholder="Liburan, Renovasi..."
+            inputProps={{ maxLength: 40 }}
           />
         </FormRow>
+
+        <Field
+          label="Catatan"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Contoh: Belanja sayur, bensin..."
+          inputProps={{ maxLength: 140 }}
+        />
 
         {error && <LippoAlert severity="error" title="Validasi" description={error} />}
       </Stack>

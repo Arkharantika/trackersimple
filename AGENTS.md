@@ -131,13 +131,14 @@ Jika Anda memodifikasi halaman atau API, pastikan seluruh fitur berikut tetap be
 5. **Filter Periode & Riwayat Transaksi Server-Side**:
    - Default menampilkan siklus bulan berjalan (`rangeMode: 'month'`), preset `7 Hari Terakhir`, `30 Hari Terakhir`, `Semua Waktu`, serta rentang bebas `Dari` – `Sampai`.
    - Riwayat mendukung filter teks, Role, Tipe (`Pengeluaran`, `Pemasukan`, `Transfer`), Dompet, Kategori, dan Sub-Kategori secara **server-side** di seluruh histori MongoDB ketika filter aktif pada mode `Semua Bulan`.
-6. **Budget Total, Budget Amplop Kategori & Salin Bulan Lalu**:
-   - Target total bulanan selalu dihitung dari pengeluaran siklus bulan terpilih (`metrics.monthExpense`), plus tombol **Salin dari Bulan Lalu** di `/budget-kategori`.
-7. **Tagihan Rutin 1-Klik, Edit Modal, & Target Tabungan Keluarga**:
-   - Di `/rutin-tabungan`: tambah, **edit**, hapus template rutin (mendukung sub-kategori dan tanggal akurat sesuai `cycleRange`), serta kelola & **edit** target tabungan + modal `+ Nabung` dengan pilihan dompet.
-8. **Export Excel 4-Sheet (`.xlsx`) & PWA**:
-   - Endpoint `GET /api/export` menyertakan kolom `Sub-Kategori`, baris `Transfer`, dan saldo aktual per dompet.
-   - Mendukung **PWA** (`src/app/manifest.ts`, `public/sw.js`, `public/icons/*`) untuk *Add to Home Screen* di HP.
+6. **Saldo & Dompet (`/dompet-saldo`) & Penyesuaian Saldo**:
+   - Menampilkan estimasi **Kekayaan Bersih (Net Worth)**, saldo aktual per dompet, tombol **Sesuaikan Saldo** (`/api/wallets/adjust`), transfer cepat, dan mutasi terakhir per dompet.
+7. **Saving & Tabungan (`/tabungan`)**:
+   - Kantong saving per kategori dengan **Setor (`+`)**, **Tarik (`-`)**, **Riwayat Mutasi Saving**, kalkulasi **Rekomendasi Nabung/Bulan**, edit, dan hapus.
+8. **Hutang, Piutang & Tagihan Rutin (`/hutang-rutin`)**:
+   - Catat **Hutang Saya** & **Piutang** dengan cicilan, pelunasan, badge jatuh tempo, dan sinkron otomatis ke transaksi dompet, plus tab **Tagihan & Pemasukan Rutin** (1 klik akurat sesuai `cycleRange`). Route lama `/rutin-tabungan` redirect ke `/hutang-rutin`.
+9. **Export Excel 6-Sheet (`.xlsx`), Tag/Event & PWA**:
+   - Transaksi mendukung `#Tag / Event` opsional untuk rekap proyek/liburan; endpoint `GET /api/export` menghasilkan 6 sheet lengkap; PWA aktif (`src/app/manifest.ts`, `public/sw.js`).
 
 ---
 

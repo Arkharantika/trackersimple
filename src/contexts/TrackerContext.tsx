@@ -9,8 +9,8 @@ import {
   CATEGORIES,
   CategoryItem,
   CategoryType,
+  DebtItem,
   PeriodPreset,
-  ROLES,
   RangeMode,
   RecurringItem,
   RoleMeta,
@@ -21,6 +21,7 @@ import {
   WalletBalance,
   WalletItem,
   countDaysInclusive,
+  diffDaysFromToday,
   formatDateDisplay,
   getCurrentCycleMonth,
   getCycleDateRange,
@@ -48,6 +49,7 @@ export interface TrackerMetrics {
   expense: number;
   transfer: number;
   balance: number;
+  savingRate: number;
   monthExpense: number;
   monthIncome: number;
   roleSummary: RoleSummaryItem[];
@@ -59,7 +61,14 @@ export interface TrackerMetrics {
   remainingDays: number;
   overBudgetCats: string[];
   pendingRecurringCount: number;
+  pendingRecurringAmount: number;
   totalWalletBalance: number;
+  totalSavingBalance: number;
+  totalSavingTarget: number;
+  totalPayableOpen: number;
+  totalReceivableOpen: number;
+  overdueDebtCount: number;
+  netWorth: number;
 }
 
 export interface FetchDashboardOptions {
@@ -76,6 +85,7 @@ export interface TrackerContextValue {
   categories: CategoryItem[];
   wallets: WalletItem[];
   walletBalances: WalletBalance[];
+  availableTags: string[];
   activeExpenseCategories: CategoryItem[];
   activeIncomeCategories: CategoryItem[];
   activeWallets: WalletItem[];
@@ -103,6 +113,7 @@ export interface TrackerContextValue {
   trend: TrendPoint[];
   recurring: RecurringItem[];
   goals: SavingsGoal[];
+  debts: DebtItem[];
   loading: boolean;
   dbError: string;
   exporting: boolean;
@@ -137,6 +148,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [wallets, setWallets] = useState<WalletItem[]>([]);
   const [walletBalances, setWalletBalances] = useState<WalletBalance[]>([]);
+  const [availableTags, setAvailableTags] = useState<string[]>([]);
 
   const [month, setMonth] = useState<string>(() => getTodayMonth());
   const [cycleStartDay, setCycleStartDay] = useState<number>(1);
@@ -161,6 +173,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const [trend, setTrend] = useState<TrendPoint[]>([]);
   const [recurring, setRecurring] = useState<RecurringItem[]>([]);
   const [goals, setGoals] = useState<SavingsGoal[]>([]);
+  const [debts, setDebts] = useState<DebtItem[]>([]);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [dbError, setDbError] = useState<string>('');
@@ -169,7 +182,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const [wallet, setWallet] = useState<string>(WALLETS[0]);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
 
-  const activeRole = currentUser?.role || 'Suami';
+  const activeRole = currentUser?.role || 'Anggota';
 
   const notify = useCallback(
     (message: string, severity: 'success' | 'error' | 'info' | 'warning' = 'success', title?: string) => {
@@ -242,14 +255,13 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         if (seq !== reqSeqRef.current) return;
         if (!res.ok) throw new Error(data.error || 'Gagal memuat data.');
 
-        if (data.currentUser) {
-          setCurrentUser(data.currentUser);
-        }
+        if (data.currentUser) setCurrentUser(data.currentUser);
         setAuthChecked(true);
         setUsers(Array.isArray(data.users) ? data.users : []);
         setCategories(Array.isArray(data.categories) ? data.categories : []);
         setWallets(Array.isArray(data.wallets) ? data.wallets : []);
         setWalletBalances(Array.isArray(data.walletBalances) ? data.walletBalances : []);
+        setAvailableTags(Array.isArray(data.availableTags) ? data.availableTags : []);
 
         const serverCycleDay = normalizeCycleStartDay(data.cycleStartDay);
         setCycleStartDay(serverCycleDay);
@@ -298,6 +310,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         setTrend(Array.isArray(data.trend) ? data.trend : []);
         setRecurring(Array.isArray(data.recurring) ? data.recurring : []);
         setGoals(Array.isArray(data.goals) ? data.goals : []);
+        setDebts(Array.isArray(data.debts) ? data.debts : []);
         setDbError('');
       } catch (err: any) {
         if (err?.name === 'AbortError') return;
@@ -519,7 +532,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
 
   const exportExcel = useCallback(async () => {
     if (exporting) return;
-    if (!transactions.length && !goals.length) {
+    if (!transactions.length && !goals.length && !debts.length) {
       notify('Belum ada data pada periode ini untuk di-export.', 'warning', 'Data Kosong');
       return;
     }
@@ -551,13 +564,13 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      notify('Laporan Excel (4 sheet) berhasil diunduh.', 'success', 'Export Berhasil');
+      notify('Laporan Excel lengkap (6 sheet) berhasil diunduh.', 'success', 'Export Berhasil');
     } catch (err: any) {
       notify(err?.message || 'Gagal export Excel.', 'error');
     } finally {
       setExporting(false);
     }
-  }, [exporting, transactions.length, goals.length, month, rangeMode, rangeStart, rangeEnd, notify]);
+  }, [exporting, transactions.length, goals.length, debts.length, month, rangeMode, rangeStart, rangeEnd, notify]);
 
   const activeExpenseCategories = useMemo(() => {
     const list = categories.filter((c) => c.type === 'expense' && c.active !== false);
@@ -611,23 +624,21 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     [categories]
   );
 
+  // Role dinamis HANYA dari user terdaftar & role yang benar-benar tercatat di transaksi (tanpa paksa hardcoded lama)
   const roleOptions = useMemo(() => {
     const map = new Map<string, RoleMeta>();
-    ROLES.forEach((r) => map.set(r.id.toLowerCase(), r));
-    users.forEach((u) => {
-      const key = u.role.toLowerCase();
-      if (!map.has(key) || u.active) {
-        map.set(key, getRoleMeta(u.role, users));
-      }
-    });
-    transactions.forEach((tx) => {
+    users
+      .filter((u) => u.active !== false)
+      .forEach((u) => {
+        const key = u.role.toLowerCase();
+        if (!map.has(key)) map.set(key, getRoleMeta(u.role, users));
+      });
+    [...transactions, ...feedTransactions].forEach((tx) => {
       const key = tx.role.toLowerCase();
-      if (!map.has(key)) {
-        map.set(key, getRoleMeta(tx.role, users));
-      }
+      if (!map.has(key)) map.set(key, getRoleMeta(tx.role, users));
     });
     return Array.from(map.values());
-  }, [users, transactions]);
+  }, [users, transactions, feedTransactions]);
 
   const cycleRange = useMemo(() => getCycleDateRange(month, cycleStartDay), [month, cycleStartDay]);
 
@@ -651,10 +662,15 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     const byCatMonth: Record<string, number> = {};
     const byRole = new Map<string, RoleSummaryItem>();
 
-    // Inisialisasi role utama (dari user aktif & default)
-    roleOptions.forEach((r) => {
-      byRole.set(r.id.toLowerCase(), { ...r, income: 0, expense: 0, count: 0 });
-    });
+    // Hanya inisialisasi role dari user aktif (tidak memunculkan role kosong yang tidak terdaftar)
+    users
+      .filter((u) => u.active !== false)
+      .forEach((u) => {
+        const key = u.role.toLowerCase();
+        if (!byRole.has(key)) {
+          byRole.set(key, { ...getRoleMeta(u.role, users), income: 0, expense: 0, count: 0 });
+        }
+      });
 
     transactions.forEach((tx) => {
       const key = tx.role.toLowerCase();
@@ -717,28 +733,44 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       .map(([cat]) => cat);
 
     const loggedRecSet = new Set(monthTransactions.map((t) => t.recurringId).filter(Boolean));
-    const pendingRecurringCount = recurring.filter((r) => !loggedRecSet.has(r.id)).length;
+    const pendingRecs = recurring.filter((r) => !loggedRecSet.has(r.id));
+    const pendingRecurringCount = pendingRecs.length;
+    const pendingRecurringAmount = pendingRecs
+      .filter((r) => r.type === 'expense')
+      .reduce((acc, r) => acc + r.amount, 0);
 
     const totalWalletBalance = walletBalances
       .filter((wb) => wb.active)
       .reduce((acc, wb) => acc + wb.balance, 0);
 
-    // Tampilkan role yang punya transaksi atau merupakan role default / user aktif
-    const roleSummary = Array.from(byRole.values()).filter(
-      (r) =>
-        r.count > 0 ||
-        ROLES.some((d) => d.id.toLowerCase() === r.id.toLowerCase()) ||
-        users.some((u) => u.active && u.role.toLowerCase() === r.id.toLowerCase())
-    );
+    const totalSavingBalance = goals.reduce((acc, g) => acc + g.currentAmount, 0);
+    const totalSavingTarget = goals.reduce((acc, g) => acc + g.targetAmount, 0);
+
+    let totalPayableOpen = 0;
+    let totalReceivableOpen = 0;
+    let overdueDebtCount = 0;
+    debts.forEach((d) => {
+      if (d.status !== 'open') return;
+      const remain = Math.max(0, d.totalAmount - d.paidAmount);
+      if (d.type === 'receivable') totalReceivableOpen += remain;
+      else totalPayableOpen += remain;
+      const diff = diffDaysFromToday(d.dueDate);
+      if (diff !== null && diff <= 7) overdueDebtCount += 1;
+    });
+
+    const netWorth = totalWalletBalance + totalSavingBalance + totalReceivableOpen - totalPayableOpen;
+    const balance = income - expense;
+    const savingRate = income > 0 ? Math.round(((income - expense) / income) * 100) : 0;
 
     return {
       income,
       expense,
       transfer,
-      balance: income - expense,
+      balance,
+      savingRate,
       monthExpense,
       monthIncome,
-      roleSummary,
+      roleSummary: Array.from(byRole.values()),
       avgDailyExpense,
       projectedExpense,
       elapsedDays,
@@ -747,7 +779,14 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       remainingDays,
       overBudgetCats,
       pendingRecurringCount,
-      totalWalletBalance
+      pendingRecurringAmount,
+      totalWalletBalance,
+      totalSavingBalance,
+      totalSavingTarget,
+      totalPayableOpen,
+      totalReceivableOpen,
+      overdueDebtCount,
+      netWorth
     };
   }, [
     transactions,
@@ -758,9 +797,10 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     cycleRange,
     categoryLimits,
     recurring,
-    roleOptions,
     users,
-    walletBalances
+    walletBalances,
+    goals,
+    debts
   ]);
 
   const value: TrackerContextValue = {
@@ -770,6 +810,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     categories,
     wallets,
     walletBalances,
+    availableTags,
     activeExpenseCategories,
     activeIncomeCategories,
     activeWallets,
@@ -797,6 +838,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     trend,
     recurring,
     goals,
+    debts,
     loading,
     dbError,
     exporting,
