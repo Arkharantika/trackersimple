@@ -1,0 +1,28 @@
+/* Override spesifisitas untuk kelas tipografi token.
+ * MUI Typography memasang style variant (mis. body1) lewat satu kelas emotion yang menimpa `font:` dari .text-inter-*.
+ * Selektor `.MuiTypography-root.text-*` lebih spesifik sehingga kelas token tetap menang pada <Typography className="text-...">.
+ * Dibuat dari daftar kelas di lippoland-tokens.css; bila token tipografi berubah, generate ulang (lihat docs/figma-sync.md). */
+.MuiTypography-root.text-inter-title-32-semibold { font: var(--typography-inter-title-32-semibold); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-32-medium { font: var(--typography-inter-title-32-medium); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-32-regular { font: var(--typography-inter-title-32-regular); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-24-semibold { font: var(--typography-inter-title-24-semibold); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-24-medium { font: var(--typography-inter-title-24-medium); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-24-regular { font: var(--typography-inter-title-24-regular); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-20-semibold { font: var(--typography-inter-title-20-semibold); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-20-medium { font: var(--typography-inter-title-20-medium); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-20-regular { font: var(--typography-inter-title-20-regular); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-18-semibold { font: var(--typography-inter-title-18-semibold); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-18-medium { font: var(--typography-inter-title-18-medium); letter-spacing: 0; }
+.MuiTypography-root.text-inter-title-18-regular { font: var(--typography-inter-title-18-regular); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-16-semibold { font: var(--typography-inter-body-16-semibold); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-16-medium { font: var(--typography-inter-body-16-medium); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-16-regular { font: var(--typography-inter-body-16-regular); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-14-semibold { font: var(--typography-inter-body-14-semibold); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-14-medium { font: var(--typography-inter-body-14-medium); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-14-regular { font: var(--typography-inter-body-14-regular); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-12-semibold { font: var(--typography-inter-body-12-semibold); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-12-medium { font: var(--typography-inter-body-12-medium); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-12-regular { font: var(--typography-inter-body-12-regular); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-10-semibold { font: var(--typography-inter-body-10-semibold); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-10-medium { font: var(--typography-inter-body-10-medium); letter-spacing: 0; }
+.MuiTypography-root.text-inter-body-10-regular { font: var(--typography-inter-body-10-regular); letter-spacing: 0; }

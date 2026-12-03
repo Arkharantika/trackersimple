@@ -1,0 +1,417 @@
+'use client';
+
+import { useMemo } from 'react';
+import dynamic from 'next/dynamic';
+import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
+import CircularProgress from '@mui/material/CircularProgress';
+import Stack from '@mui/material/Stack';
+import Typography from '@mui/material/Typography';
+import { ChartPieSlice as IconChart, DownloadSimple as IconDownload, Wallet as IconWallet } from '@phosphor-icons/react';
+
+import PageHeader from 'ui-component/extended/PageHeader';
+import { FormSection, FormStack } from 'ui-component/extended/FormLayout';
+import StatusPill from 'ui-component/extended/StatusPill';
+import EmptyState from 'ui-component/extended/EmptyState';
+import { LippoLinearProgress } from 'ui-component/extended/LippoProgress';
+import useConfig from 'hooks/useConfig';
+import { useTracker } from 'contexts/TrackerContext';
+import {
+  CAT_COLORS,
+  WALLETS,
+  formatCompactRupiah,
+  formatDateDisplay,
+  formatRupiah,
+  getMonthShortLabel
+} from 'lib/constants';
+
+import { ThemeMode } from 'types/config';
+
+const Chart = dynamic(() => import('react-apexcharts'), { ssr: false });
+
+function useThemeChartTokens(mode: ThemeMode) {
+  const isDark = mode === ThemeMode.DARK;
+  return useMemo(
+    () => ({
+      grid: isDark ? '#3C3837' : '#E6E9EC',
+      label: isDark ? '#C4C4C4' : '#6C7583',
+      surface: isDark ? '#1A1918' : '#FFFFFF',
+      valueColor: isDark ? '#F1F1F1' : '#020617',
+      income: isDark ? '#45A87D' : '#2E7D5B',
+      expense: isDark ? '#EC7765' : '#F05A44',
+      mahogany: isDark ? '#9B4646' : '#602626'
+    }),
+    [isDark]
+  );
+}
+
+export default function AnalitikPage() {
+  const { mode } = useConfig();
+  const chartTokens = useThemeChartTokens(mode);
+  const { periodLabel, transactions, trend, metrics, exporting, exportExcel } = useTracker();
+
+  // Breakdown kategori pengeluaran
+  const categoryBreakdown = useMemo(() => {
+    const map: Record<string, number> = {};
+    let totalExp = 0;
+    transactions.forEach((tx) => {
+      if (tx.type === 'expense') {
+        map[tx.category] = (map[tx.category] || 0) + tx.amount;
+        totalExp += tx.amount;
+      }
+    });
+    const list = Object.entries(map)
+      .map(([category, amount], i) => ({
+        category,
+        amount,
+        pct: totalExp > 0 ? Math.round((amount / totalExp) * 100) : 0,
+        color: CAT_COLORS[i % CAT_COLORS.length]
+      }))
+      .sort((a, b) => b.amount - a.amount);
+    return { list, totalExp };
+  }, [transactions]);
+
+  // Pengeluaran harian
+  const dailyExpense = useMemo(() => {
+    const byDate: Record<string, number> = {};
+    transactions.forEach((tx) => {
+      if (tx.type === 'expense' && tx.date) {
+        byDate[tx.date] = (byDate[tx.date] || 0) + tx.amount;
+      }
+    });
+    const sortedDates = Object.keys(byDate).sort();
+    return {
+      labels: sortedDates.map((d) => {
+        const [, m, day] = d.split('-');
+        return `${day}/${m}`;
+      }),
+      fullDates: sortedDates,
+      values: sortedDates.map((d) => byDate[d])
+    };
+  }, [transactions]);
+
+  // Breakdown per dompet
+  const walletBreakdown = useMemo(() => {
+    const map: Record<string, { wallet: string; income: number; expense: number; count: number }> = {};
+    WALLETS.forEach((w) => {
+      map[w] = { wallet: w, income: 0, expense: 0, count: 0 };
+    });
+    transactions.forEach((tx) => {
+      if (!map[tx.wallet]) map[tx.wallet] = { wallet: tx.wallet, income: 0, expense: 0, count: 0 };
+      map[tx.wallet].count += 1;
+      if (tx.type === 'income') map[tx.wallet].income += tx.amount;
+      else map[tx.wallet].expense += tx.amount;
+    });
+    const totalExp = Object.values(map).reduce((acc, item) => acc + item.expense, 0);
+    return Object.values(map).map((item) => ({
+      ...item,
+      pct: totalExp > 0 ? Math.round((item.expense / totalExp) * 100) : 0
+    }));
+  }, [transactions]);
+
+  const totalFamilyExpense = metrics.expense;
+
+  return (
+    <>
+      <PageHeader
+        title="Analitik & Grafik"
+        description={`Visualisasi arus kas, kategori, anggota keluarga, dan dompet — ${periodLabel}`}
+        actions={
+          <Button
+            size="small"
+            variant="contained"
+            color="secondary"
+            startIcon={exporting ? <CircularProgress size={14} color="inherit" /> : <IconDownload size={15} />}
+            onClick={exportExcel}
+            disabled={exporting}
+          >
+            {exporting ? 'Menyiapkan...' : 'Export Excel'}
+          </Button>
+        }
+      />
+
+      <FormStack>
+        {/* Pengeluaran & Pemasukan per Anggota Keluarga */}
+        <FormSection title="Kontribusi per Anggota Keluarga" subtitle={`Periode: ${periodLabel}`}>
+          <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' } }}>
+            {metrics.roleSummary.map((r) => {
+              const sharePct = totalFamilyExpense > 0 ? Math.round((r.expense / totalFamilyExpense) * 100) : 0;
+              return (
+                <Box
+                  key={r.id}
+                  sx={{
+                    p: 2,
+                    borderRadius: '8px',
+                    border: '1px solid var(--color-black-400)',
+                    bgcolor: 'var(--color-black-200)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 1.5
+                  }}
+                >
+                  <Stack direction="row" justifyContent="space-between" alignItems="center">
+                    <StatusPill label={r.label} type={r.statusType} />
+                    <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                      {r.count} transaksi
+                    </Typography>
+                  </Stack>
+
+                  <Stack spacing={0.5}>
+                    <Stack direction="row" justifyContent="space-between">
+                      <Typography sx={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>Pengeluaran</Typography>
+                      <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-status-error-text)' }}>
+                        {formatRupiah(r.expense)}
+                      </Typography>
+                    </Stack>
+                    <Stack direction="row" justifyContent="space-between">
+                      <Typography sx={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>Pemasukan</Typography>
+                      <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-status-success-text)' }}>
+                        {formatRupiah(r.income)}
+                      </Typography>
+                    </Stack>
+                  </Stack>
+
+                  <LippoLinearProgress label="Porsi Pengeluaran Keluarga" value={sharePct} />
+                </Box>
+              );
+            })}
+          </Box>
+        </FormSection>
+
+        {/* Grafik 6 Bulan + Donut Kategori */}
+        <Box sx={{ display: 'grid', gap: '20px', gridTemplateColumns: { xs: '1fr', lg: '1.35fr 1fr' } }}>
+          {/* Tren 6 Bulan (ApexCharts Grouped Bar) */}
+          <FormSection
+            title="Tren 6 Siklus Terakhir"
+            subtitle="Perbandingan total pemasukan dan pengeluaran per siklus bulanan"
+          >
+            {trend.length === 0 ? (
+              <EmptyState
+                headingLevel="h3"
+                illustration={<Box sx={{ width: 56, height: 56, borderRadius: '50%', bgcolor: 'var(--color-black-300)', color: 'var(--color-text-secondary)', display: 'grid', placeItems: 'center' }}><IconChart size={28} /></Box>}
+                title="Belum ada data tren"
+                description="Tambahkan transaksi untuk melihat tren 6 bulan."
+              />
+            ) : (
+              <Chart
+                key={`trend-${mode}`}
+                type="bar"
+                height={320}
+                series={[
+                  { name: 'Pemasukan', data: trend.map((t) => t.income) },
+                  { name: 'Pengeluaran', data: trend.map((t) => t.expense) }
+                ]}
+                options={{
+                  chart: { background: 'transparent', toolbar: { show: false }, fontFamily: 'Inter, sans-serif', animations: { enabled: false } },
+                  theme: { mode: mode === ThemeMode.DARK ? 'dark' : 'light' },
+                  colors: [chartTokens.income, chartTokens.expense],
+                  plotOptions: { bar: { columnWidth: '52%', borderRadius: 4 } },
+                  dataLabels: { enabled: false },
+                  xaxis: {
+                    categories: trend.map((t) => getMonthShortLabel(t.month)),
+                    labels: { style: { colors: chartTokens.label, fontSize: '12px' } },
+                    axisBorder: { color: chartTokens.grid },
+                    axisTicks: { color: chartTokens.grid }
+                  },
+                  yaxis: {
+                    labels: {
+                      style: { colors: chartTokens.label, fontSize: '12px' },
+                      formatter: (val: number) => `Rp ${formatCompactRupiah(val)}`
+                    }
+                  },
+                  grid: { borderColor: chartTokens.grid, strokeDashArray: 4 },
+                  legend: { position: 'bottom', fontSize: '12px', labels: { colors: chartTokens.label } },
+                  tooltip: {
+                    shared: true,
+                    intersect: false,
+                    y: { formatter: (val: number) => formatRupiah(val) }
+                  }
+                }}
+              />
+            )}
+          </FormSection>
+
+          {/* Distribusi Kategori Pengeluaran (ApexCharts Donut — gaya OverallSummary) */}
+          <FormSection
+            title="Distribusi Pengeluaran per Kategori"
+            subtitle={`Total pengeluaran: ${formatRupiah(categoryBreakdown.totalExp)}`}
+          >
+            {categoryBreakdown.list.length === 0 ? (
+              <EmptyState
+                headingLevel="h3"
+                illustration={<Box sx={{ width: 56, height: 56, borderRadius: '50%', bgcolor: 'var(--color-black-300)', color: 'var(--color-text-secondary)', display: 'grid', placeItems: 'center' }}><IconChart size={28} /></Box>}
+                title="Belum ada pengeluaran"
+                description="Belum ada transaksi pengeluaran pada periode ini."
+              />
+            ) : (
+              <Stack spacing={2}>
+                <Box sx={{ display: 'grid', placeItems: 'center', minHeight: 210 }}>
+                  <Chart
+                    key={`donut-${mode}-${categoryBreakdown.totalExp}`}
+                    type="donut"
+                    width={220}
+                    height={220}
+                    series={categoryBreakdown.list.map((c) => c.amount)}
+                    options={{
+                      chart: { background: 'transparent', animations: { enabled: false }, fontFamily: 'Inter, sans-serif' },
+                      theme: { mode: mode === ThemeMode.DARK ? 'dark' : 'light' },
+                      labels: categoryBreakdown.list.map((c) => c.category),
+                      colors: categoryBreakdown.list.map((c) => c.color),
+                      legend: { show: false },
+                      dataLabels: { enabled: false },
+                      stroke: { width: 2, colors: [chartTokens.surface] },
+                      tooltip: { y: { formatter: (val: number) => formatRupiah(val) } },
+                      plotOptions: {
+                        pie: {
+                          donut: {
+                            size: '74%',
+                            labels: {
+                              show: true,
+                              name: { show: true, fontSize: '12px', color: chartTokens.label, offsetY: -6 },
+                              value: {
+                                show: true,
+                                fontSize: '16px',
+                                fontWeight: 700,
+                                offsetY: 4,
+                                color: chartTokens.valueColor,
+                                formatter: (val: string) => `Rp ${formatCompactRupiah(Number(val))}`
+                              },
+                              total: {
+                                show: true,
+                                label: 'Total Keluar',
+                                fontSize: '11px',
+                                color: chartTokens.label,
+                                formatter: () => `Rp ${formatCompactRupiah(categoryBreakdown.totalExp)}`
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }}
+                  />
+                </Box>
+
+                <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1 }}>
+                  {categoryBreakdown.list.map((item) => (
+                    <Stack
+                      key={item.category}
+                      direction="row"
+                      spacing={1.25}
+                      alignItems="center"
+                      sx={{
+                        bgcolor: 'var(--color-black-300)',
+                        borderRadius: '8px',
+                        p: '10px 12px',
+                        minWidth: 0
+                      }}
+                    >
+                      <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: item.color, flexShrink: 0 }} />
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography noWrap sx={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--color-text-primary)' }}>
+                          {item.category}
+                        </Typography>
+                        <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                          {formatRupiah(item.amount)} ({item.pct}%)
+                        </Typography>
+                      </Box>
+                    </Stack>
+                  ))}
+                </Box>
+              </Stack>
+            )}
+          </FormSection>
+        </Box>
+
+        {/* Pengeluaran Harian + Breakdown Dompet */}
+        <Box sx={{ display: 'grid', gap: '20px', gridTemplateColumns: { xs: '1fr', lg: '1.35fr 1fr' } }}>
+          <FormSection
+            title="Pengeluaran Harian"
+            subtitle={`Pola belanja harian pada periode ${periodLabel}`}
+          >
+            {dailyExpense.values.length === 0 ? (
+              <EmptyState
+                headingLevel="h3"
+                illustration={<Box sx={{ width: 56, height: 56, borderRadius: '50%', bgcolor: 'var(--color-black-300)', color: 'var(--color-text-secondary)', display: 'grid', placeItems: 'center' }}><IconChart size={28} /></Box>}
+                title="Belum ada data harian"
+                description="Catat pengeluaran untuk melihat pola harian."
+              />
+            ) : (
+              <Chart
+                key={`daily-${mode}-${dailyExpense.values.length}`}
+                type="bar"
+                height={280}
+                series={[{ name: 'Pengeluaran', data: dailyExpense.values }]}
+                options={{
+                  chart: { background: 'transparent', toolbar: { show: false }, fontFamily: 'Inter, sans-serif', animations: { enabled: false } },
+                  theme: { mode: mode === ThemeMode.DARK ? 'dark' : 'light' },
+                  colors: [chartTokens.mahogany],
+                  plotOptions: { bar: { columnWidth: '48%', borderRadius: 4 } },
+                  dataLabels: { enabled: false },
+                  xaxis: {
+                    categories: dailyExpense.labels,
+                    labels: { style: { colors: chartTokens.label, fontSize: '11px' } },
+                    axisBorder: { color: chartTokens.grid },
+                    axisTicks: { color: chartTokens.grid }
+                  },
+                  yaxis: {
+                    labels: {
+                      style: { colors: chartTokens.label, fontSize: '12px' },
+                      formatter: (val: number) => `Rp ${formatCompactRupiah(val)}`
+                    }
+                  },
+                  grid: { borderColor: chartTokens.grid, strokeDashArray: 4 },
+                  tooltip: {
+                    x: {
+                      formatter: (_val: number, opts?: any) => {
+                        const idx = opts?.dataPointIndex ?? 0;
+                        return formatDateDisplay(dailyExpense.fullDates[idx] || '');
+                      }
+                    },
+                    y: { formatter: (val: number) => formatRupiah(val) }
+                  }
+                }}
+              />
+            )}
+          </FormSection>
+
+          <FormSection title="Ringkasan per Dompet / Metode" subtitle="Distribusi metode pembayaran yang paling sering digunakan">
+            <Stack spacing={1.5}>
+              {walletBreakdown.map((w) => (
+                <Box
+                  key={w.wallet}
+                  sx={{
+                    p: 1.5,
+                    borderRadius: '8px',
+                    border: '1px solid var(--color-black-400)',
+                    bgcolor: 'var(--color-black-200)'
+                  }}
+                >
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                    <Stack direction="row" spacing={1} alignItems="center">
+                      <IconWallet size={16} color="var(--color-mahogany-700)" />
+                      <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                        {w.wallet}
+                      </Typography>
+                    </Stack>
+                    <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                      {w.count} transaksi
+                    </Typography>
+                  </Stack>
+                  <Stack direction="row" justifyContent="space-between" sx={{ mb: 1 }}>
+                    <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-status-success-text)' }}>
+                      Masuk: {formatRupiah(w.income)}
+                    </Typography>
+                    <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--color-status-error-text)' }}>
+                      Keluar: {formatRupiah(w.expense)}
+                    </Typography>
+                  </Stack>
+                  <LippoLinearProgress label="Porsi Pengeluaran" value={w.pct} minimal />
+                </Box>
+              ))}
+            </Stack>
+          </FormSection>
+        </Box>
+      </FormStack>
+    </>
+  );
+}

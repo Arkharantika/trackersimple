@@ -1,0 +1,313 @@
+/* Selektor memakai `:root[data-theme='dark']` (spesifisitas 0,2,0), BUKAN `[data-theme='dark']` (0,1,0): `:root` di lippoland-tokens.css
+   punya spesifisitas 0,1,0, sehingga dengan selektor lebih lemah pemenangnya ditentukan urutan CSS (bisa terbalik saat HMR atau di build
+   produksi: teks gelap di atas latar gelap). */
+/* ==============================|| LIPPOLAND DARK MODE — PETA PERAN TOKEN PRIMITIF ||============================== */
+/* Ditulis tangan (bukan hasil generate). Nilai warna tetap berasal dari primitif Dark Mode Figma di lippoland-tokens.css.
+   Tujuan: komponen yang memakai token primitif Light (mis. var(--color-black-800) untuk teks bantu) ikut berganti di dark mode
+   tanpa ditulis ulang. Light → Dark dipetakan menurut PERAN, bukan menurut nomor yang sama, karena skala Dark terbalik
+   (Dark Black/900 paling gelap, sedangkan teks utama Dark = Primary/White).
+
+   Sumber pemetaan:
+   - [Token]    koleksi "Token" Figma mode Dark (text/background/border/separator)
+   - [Sample]   Figma Sample › Dark Mode (2275:15793; frame 2105:128186, 2112:129648): aksi/aksen #B96464
+   - [DERIVED]  tidak ada di Figma; dipilih agar urutan terang-gelap skala tetap terbalik. Catat di docs/status-and-open-decisions.md.
+   Permukaan (kartu, header, panel) memakai var(--color-background-primary), BUKAN var(--color-primary-white):
+   Primary/White di dark menjadi teks terang di atas warna aksi (Figma Dark Primary/White #F1F1F1). */
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Netral / Black */
+  --color-primary-black: var(--color-dark-primary-white); /* [Token] text-primary */
+  --color-black-900: var(--color-dark-primary-white); /* [Token] text-primary */
+  --color-black-800: var(--color-dark-black-200); /* [Token] text-secondary */
+  --color-black-700: var(--color-dark-black-300); /* [Token] text-tertiary */
+  --color-black-600: var(--color-dark-black-400); /* [DERIVED] */
+  --color-black-500: var(--color-dark-black-500); /* [DERIVED] */
+  --color-black-400: var(--color-dark-black-400); /* [Token] border/separator-primary */
+  --color-black-300: var(--color-dark-black-600); /* [Token] background-secondary */
+  --color-black-200: var(--color-dark-black-700); /* [DERIVED] (Sample: header #221E1D) */
+  --color-black-100: var(--color-dark-black-800); /* [Token] background-primary */
+  --color-primary-white: var(--color-dark-primary-white); /* Figma Dark Primary/White: teks di atas warna aksi */
+
+  /* Mahogany: aksi = 300 [Sample]; tint latar menjadi shade gelap [DERIVED] */
+  --color-primary-mahogany: var(--color-dark-mahogany-300);
+  --color-mahogany-700: var(--color-dark-mahogany-300);
+  --color-mahogany-600: var(--color-dark-mahogany-400);
+  --color-mahogany-500: var(--color-dark-mahogany-500);
+  --color-mahogany-400: var(--color-dark-mahogany-600);
+  --color-mahogany-300: var(--color-dark-mahogany-600);
+  --color-mahogany-200: var(--color-dark-mahogany-700);
+  --color-mahogany-100: var(--color-dark-black-800);
+
+  /* Brass: pola sama dengan Mahogany [DERIVED] */
+  --color-primary-brass: var(--color-dark-brass-300);
+  --color-brass-700: var(--color-dark-brass-300);
+  --color-brass-600: var(--color-dark-brass-400);
+  --color-brass-500: var(--color-dark-brass-500);
+  --color-brass-400: var(--color-dark-brass-600);
+  --color-brass-300: var(--color-dark-brass-600);
+  --color-brass-200: var(--color-dark-brass-700);
+  --color-brass-100: var(--color-dark-black-800);
+
+  /* Accent & Additional: nama sama di Figma (Main → solid, Complementary → background-fill) */
+  --color-accent-coral-solid: var(--color-dark-accent-coral-solid);
+  --color-accent-coral-background-fill: var(--color-dark-accent-coral-background-fill);
+  --color-accent-green-solid: var(--color-dark-accent-green-solid);
+  --color-accent-green-background-fill: var(--color-dark-accent-green-background-fill);
+  --color-accent-blue-solid: var(--color-dark-accent-blue-solid);
+  --color-accent-blue-background-fill: var(--color-dark-accent-blue-background-fill);
+  --color-accent-yellow-solid: var(--color-dark-accent-yellow-solid);
+  --color-accent-yellow-background-fill: var(--color-dark-accent-yellow-background-fill);
+  --color-additional-forest-solid: var(--color-dark-additional-forest-solid);
+  --color-additional-forest-background-fill: var(--color-dark-additional-forest-background-fill);
+  --color-additional-violet-solid: var(--color-dark-additional-violet-solid);
+  --color-additional-violet-background-fill: var(--color-dark-additional-violet-background-fill);
+  --color-additional-ocean-solid: var(--color-dark-additional-ocean-solid);
+  --color-additional-ocean-background-fill: var(--color-dark-additional-ocean-background-fill);
+  --color-additional-orange-solid: var(--color-dark-additional-orange-solid);
+  --color-additional-orange-background-fill: var(--color-dark-additional-orange-background-fill);
+  --color-additional-teal-solid: var(--color-dark-additional-teal-solid);
+  --color-additional-teal-background-fill: var(--color-dark-additional-teal-background-fill);
+  --color-additional-slate-gray-solid: var(--color-dark-additional-slate-gray-solid);
+  --color-additional-slate-gray-background-fill: var(--color-dark-additional-slate-gray-background-fill);
+
+  /* Table: teks sel Figma Table v2.0 (#3F3F46) tanpa token; header (th) = Text 800 (#6C7583) dan hover baris #F9FAFB di Light (Color Guidelines
+     Updated 2026, 2026-10-22). Tanpa zebra. Di dark dipetakan ke peran yang sama [DERIVED]: teks sel Primary/White, th Black/200, hover Black/700 */
+  --lippo-table-cell: var(--color-dark-primary-white);
+  --lippo-table-head: var(--color-dark-black-200);
+  --lippo-table-hover: var(--color-dark-black-700);
+  /* Garis tabel Dark (Figma 2752:12944, 2026-10-26): header #949494, pemisah baris #3C3837 */
+  --lippo-table-line-head: var(--color-dark-black-300);
+  --lippo-table-line: var(--color-dark-black-500);
+  --lippo-table-frame: var(--color-dark-black-500); /* Table v2.0 Dark: bingkai #3C3837 */
+  /* Input v2.0 Dark (2026-11-24): latar field #272423, Read-Only dan segmen prefix/suffix #3C3837 */
+  --lippo-field-bg: var(--color-dark-black-600);
+  --lippo-field-readonly-bg: var(--color-dark-black-500);
+  --lippo-field-segment-bg: var(--color-dark-black-500);
+  /* Uploader Dark: kontainer #272423 */
+  --lippo-uploader-bg: var(--color-dark-black-600);
+  --lippo-uploader-multi-bg: var(--color-dark-black-600);
+  /* Checkbox & Radio Dark (2788:71957) */
+  --lippo-check-off: var(--color-dark-black-300);
+  --lippo-check-on: var(--color-dark-primary-mahogany);
+  --lippo-check-disabled: var(--color-dark-black-300);
+  --lippo-check-disabled-label: var(--color-dark-black-300);
+  --lippo-check-focus: var(--color-dark-black-400);
+  /* Switch Dark (2881:123386) */
+  --lippo-switch-disabled-track: var(--color-dark-black-400);
+  --lippo-switch-disabled-thumb: var(--color-dark-black-500);
+  --lippo-switch-focus-stroke: var(--color-dark-black-400);
+  /* Slider Dark (2876:122709) */
+  --lippo-slider-active: var(--color-dark-primary-mahogany);
+  --lippo-slider-thumb-stroke: var(--color-dark-black-500);
+  --lippo-slider-rail: var(--color-dark-black-500);
+  --lippo-slider-disabled-rail: var(--color-dark-black-500);
+  /* Date Picker Dark (2793:73257): hari/tahun terpilih #713333 + teks putih */
+  --lippo-picker-selected-bg: var(--color-dark-mahogany-500);
+  --lippo-picker-selected-text: #FFFFFF;
+  /* Side Navigation Dark (1949:53430): teks/ikon aktif Mahogany/100 #D9ABAB */
+  --lippo-nav-active: var(--color-dark-mahogany-100);
+  /* Pagination Dark v2.0 (2310:42542): select #272423 tanpa garis, teks #C4C4C4; ringkasan #949494 */
+  --lippo-pagination-select-bg: var(--color-dark-black-600);
+  --lippo-pagination-select-border: 0;
+  --lippo-pagination-select-text: var(--color-dark-black-200);
+  --lippo-pagination-summary: var(--color-dark-black-300);
+  /* Tab Dark v2.0 (2405:63361 / 2405:63981): Pill container #121212, aktif #F1F1F1, non-aktif #949494, garis Underline #3C3837 */
+  --lippo-tabs-pill-bg: var(--color-dark-black-900);
+  --lippo-tabs-pill-active-text: var(--color-dark-primary-white);
+  --lippo-tabs-inactive: var(--color-dark-black-300);
+  --lippo-tabs-line: var(--color-dark-black-500);
+  /* Stepper Dark v2.0: default transparan, garis #525252, teks #949494; Disabled #3C3837 */
+  --lippo-step-muted: var(--color-dark-black-400);
+  --lippo-step-text: var(--color-dark-black-300);
+  --lippo-step-bg: transparent;
+  --lippo-step-disabled-bg: var(--color-dark-black-500);
+  /* Header Dark v2.0 (1065:43956): caret akun #E6E9EC */
+  --lippo-account-caret: #E6E9EC;
+  /* Progress v2.0 Dark (3019:96928): indikator Primary Mahogany #9B4646 */
+  --lippo-progress-fill: var(--color-dark-primary-mahogany);
+  /* Status v2.0 Dark (58:9799): Neutral #3C3837, Additional #4D4123 + #DACAAA */
+  --lippo-status-neutral-bg: var(--color-dark-black-500);
+  --lippo-status-additional-bg: var(--color-dark-brass-600);
+  --lippo-status-additional-text: var(--color-dark-brass-100);
+  /* Chip 2.0 Dark (3008:88861): Filled #713333 + #C4C4C4, Outlined garis #B96464 */
+  --lippo-chip-bg: var(--color-dark-mahogany-500);
+  --lippo-chip-text: var(--color-dark-black-200);
+  --lippo-chip-outline-border: var(--color-dark-mahogany-300);
+  /* Account Panel v2.0 Dark: baris menu pressed #602626; opsi status terpilih #784747 + #F1F1F1 (2291:34892) */
+  --lippo-menu-pressed: #602626; /* Figma Dark Pressed terikat ke Light Mahogany/700 */
+  --lippo-status-option-selected-bg: #784747;
+  --lippo-status-option-selected-text: var(--color-dark-primary-white);
+  /* Scroll Bar Dark: hover thumb tidak boleh sama dengan track #525252 [DERIVED] */
+  --lippo-scroll-thumb-hover: var(--color-dark-black-300);
+  /* Toast Solid Dark (2978:10696): judul #1A1918, deskripsi #3C3837, lingkaran ikon #1A1918 15% */
+  --lippo-toast-solid-title: var(--color-dark-black-800);
+  --lippo-toast-solid-desc: var(--color-dark-black-500);
+  --lippo-toast-solid-icon-bg: color-mix(in srgb, var(--color-dark-black-800) 15%, transparent);
+  /* Alert Neutral Dark (3239:49971): stroke #3C3837 */
+  --lippo-alert-neutral-border: var(--color-dark-black-500);
+  /* Tooltip v2.0 (2901:138193): di kanvas gelap treatment terang (#F1F1F1 + teks #020617); treatment light eksplisit tetap terang */
+  --lippo-tooltip-bg: var(--color-dark-primary-white);
+  --lippo-tooltip-text: #020617;
+  /* Skeleton mengikuti konten: bidang abu di atas kartu Dark [DERIVED] */
+  --lippo-skeleton-bg: var(--color-dark-black-500);
+
+  /* Nilai hard-code Figma lain tanpa token [DERIVED]: judul/subjudul kartu Sample Dashboard (#111827, #6b7890),
+     tombol prev/next Pagination (#F8FAFC) */
+  --lippo-sample-title: var(--color-dark-primary-white);
+  --lippo-sample-subtitle: var(--color-dark-black-200);
+  --lippo-pagination-nav: var(--color-dark-black-700);
+
+  /* ---- Tahap 2 (2026-10-20): variabel komponen. Komponen menulis var(--lippo-x, <nilai Light>), jadi Light tidak berubah. ---- */
+
+  /* Tombol/permukaan solid Mahogany: [Sample] 2105:128186 "Tampilkan" = Dark Primary/Mahogany + teks #F1F1F1.
+     Sinkron Figma 2026-10-21: Dark Primary/Mahogany #713333 → #9B4646 (outline "Reset" tetap #B96464 = --color-mahogany-700).
+     Hover (lebih terang, Mahogany/300) dan press (Mahogany/500) [DERIVED]. */
+  --lippo-solid-mahogany: var(--color-dark-primary-mahogany);
+  --lippo-solid-mahogany-hover: var(--color-dark-mahogany-300);
+  --lippo-solid-mahogany-press: var(--color-dark-mahogany-500);
+  /* Solid Brass: analog Mahogany (Dark Primary/Brass #715E33 → #9B8147 sejak sinkron Figma 2026-10-21); hover/press lebih gelap [DERIVED] */
+  --lippo-solid-brass: var(--color-dark-primary-brass);
+  --lippo-solid-brass-hover: var(--color-dark-brass-500);
+  --lippo-solid-brass-press: var(--color-dark-brass-600);
+  /* Tombol "Secondary" solid: Figma 28:7209 (dibaca 2026-10-26) Dark default #715E33, hover #9B8147, pressed #4D4123, teks #F1F1F1 */
+  --lippo-btn-neutral: var(--color-dark-brass-500);
+  --lippo-btn-neutral-hover: var(--color-dark-primary-brass);
+  --lippo-btn-neutral-press: var(--color-dark-brass-600);
+  /* Destructive: Coral Dark Main (#D6A199 → #EC7765 sejak sinkron Figma 2026-10-21); teks putih di atasnya tidak cukup kontras → teks gelap [DERIVED].
+     Hover/press Dark dari Figma 28:7209 (2026-10-26): Solid hover #F7988A, pressed #FA6954, Outline/Ghost pressed #5B433F (belum terikat variabel di Figma). */
+  --lippo-on-accent: var(--color-dark-black-800);
+  --lippo-btn-error-hover: #F7988A;
+  --lippo-btn-error-press: #FA6954;
+  --lippo-btn-error-soft-press: #5B433F;
+  /* Badge: Figma teks #E3F2FD di atas Coral; di atas Coral Dark pucat → teks gelap [DERIVED] */
+  --lippo-badge-text: var(--color-dark-black-800);
+
+  /* Avatar inisial: [Sample] header 2112:129574 = Light Mahogany/600 #784747 + Light Mahogany/300 #F5EBEB (nilai Light dipakai di mockup Dark) */
+  --lippo-avatar-bg: #784747;
+  --lippo-avatar-text: #F5EBEB;
+
+  /* Kartu statistik Sample Dashboard: [Sample] 2112:129694/702/710 = Ocean & Forest background-fill Dark, Mahogany #4E2323 (≈ Dark Mahogany/600);
+     angka putih, label Light Black/400 #E6E9EC (nilai Light dipakai di mockup Dark) */
+  --lippo-stat-ocean: var(--color-dark-additional-ocean-background-fill);
+  --lippo-stat-forest: var(--color-dark-additional-forest-background-fill);
+  --lippo-stat-mahogany: var(--color-dark-mahogany-600);
+  --lippo-stat-label: #E6E9EC;
+
+  /* Timeline: hex [FIGMA-COMPONENT] tanpa token → peran Dark [DERIVED] */
+  --lippo-timeline-completed: var(--color-dark-accent-green-solid);
+  --lippo-timeline-active: var(--color-dark-mahogany-300);
+  --lippo-timeline-upcoming: var(--color-dark-black-500);
+  --lippo-timeline-blocked: var(--color-dark-accent-coral-solid);
+  --lippo-timeline-text: var(--color-dark-primary-white);
+  --lippo-timeline-text-secondary: var(--color-dark-black-200);
+  /* Timeline v2.0 Dark: lingkaran ikon #4D2323, ikon #F1F1F1, metadata #949494 */
+  --lippo-timeline-icon-bg: var(--color-dark-mahogany-600);
+  --lippo-timeline-icon: var(--color-dark-primary-white);
+  --lippo-timeline-meta: var(--color-dark-black-300);
+  /* Display v2.0 Dark (2026-11-24): caret Accordion #525252, Separator Primary #3C3837 / Secondary #525252,
+     Tree hover #272423 dan label terpilih #D9ABAB, Avatar isi #713333, penghitung grup #3C3837 + #C98787 */
+  --lippo-accordion-caret-bg: var(--color-dark-black-400);
+  --lippo-separator: var(--color-dark-black-500);
+  --lippo-separator-secondary: var(--color-dark-black-400);
+  --lippo-tree-hover: var(--color-dark-black-600);
+  --lippo-tree-selected-text: var(--color-dark-mahogany-100);
+  --lippo-avatar-solid-bg: var(--color-dark-mahogany-500);
+  --lippo-avatar-counter-bg: var(--color-dark-black-500);
+  --lippo-avatar-counter-text: var(--color-dark-mahogany-200);
+
+  /* Lain-lain [DERIVED] */
+  /* Ujung gradien ikon Top Navigation (Light hex [FIGMA]) → background-fill Dark yang sama dengan pangkalnya */
+  --lippo-topnav-tab-brass: var(--color-dark-brass-700);
+  --lippo-topnav-tab-yellow: var(--color-dark-accent-yellow-background-fill);
+  --lippo-topnav-tab-blue: var(--color-dark-accent-blue-background-fill);
+  --lippo-topnav-tab-green: var(--color-dark-accent-green-background-fill);
+  --lippo-topnav-tab-coral: var(--color-dark-accent-coral-background-fill);
+  --lippo-chip-disabled-text: var(--color-dark-primary-white); /* Light #697586; Dark Black/200 di atas #525252 = 4.48 */
+  --lippo-chip-outline-text: var(--color-dark-mahogany-300); /* Light Mahogany/600: Dark #9B4646 di atas kartu = 2.8 */
+  --lippo-slider-label-text: var(--color-dark-primary-white); /* Light Black/300 di atas Mahogany/500 */
+  --lippo-speed-dial-border: var(--color-dark-black-400); /* Light #E2E8F0 */
+  --lippo-speed-dial-frame: var(--color-dark-black-400); /* Light #CBD5E1 (bingkai demo) */
+  --lippo-speed-dial-panel: var(--color-dark-black-700); /* Light #F8FAFC (latar demo) */
+  --lippo-chart-value: var(--color-dark-primary-white); /* angka total donut Sample Dashboard (Light: bawaan ApexCharts) */
+  --lippo-icon-muted: var(--color-dark-black-300); /* Light #6C7583 (ikon EmptyState) */
+  --lippo-on-solid: var(--color-dark-primary-white); /* ikon di atas permukaan solid (Light #FFFFFF) */
+
+  /* Panel merek halaman login (LoginSplit): permukaan Mahogany yang harus tetap gelap-hangat dan terbaca di kedua mode.
+     Tanpa ini teks deskripsi memakai Black/400 yang di dark menjadi #525252 (hampir tak terlihat di atas gradien) [DERIVED] */
+  --lippo-hero-start: var(--color-dark-mahogany-500);
+  --lippo-hero-muted: var(--color-dark-black-200);
+
+  /* Token semantik tetap dari lippoland-tokens.css (koleksi Token mode Dark); ulangi di sini agar tidak ikut peta di atas */
+  --color-text-primary: var(--color-dark-primary-white);
+  --color-text-secondary: var(--color-dark-black-200);
+  --color-text-tertiary: var(--color-dark-black-300);
+  --color-background-primary: var(--color-dark-black-800);
+  --color-background-secondary: var(--color-dark-black-600);
+  --color-border-primary: var(--color-dark-black-400);
+  --color-separator-primary: var(--color-dark-black-400);
+}
+
+/* CssBaseline (emotion Global) hasil render server memakai mode default Light; saat halaman dibuka langsung dalam mode dark,
+   style Light itu tertinggal dan menimpa body dark (teks #020617 di atas kartu gelap). Spesifisitas di bawah ini lebih tinggi. */
+:root[data-theme='dark'] body {
+  color: var(--color-text-primary);
+  background-color: var(--color-background-secondary);
+}
+
+/* Tree View (2026-10-21): ring fokus Figma #356AE6 tidak punya token; dark memakai Accent Blue Dark [DERIVED]. */
+:root[data-theme='dark'] {
+  --lippo-focus-ring: var(--color-dark-accent-blue-solid);
+}
+
+/* Pagination bar (2310:42542, 2026-10-21): pil #272423, halaman aktif #525252, halaman lain #949494. prev/next tetap [DERIVED] (Figma memakai Light Black/900 #020617, tampak keliru). */
+:root[data-theme='dark'] {
+  --lippo-pagination-bg: var(--color-dark-black-600);
+  --lippo-pagination-active: var(--color-dark-black-400);
+  --lippo-pagination-text: var(--color-dark-black-300);
+}
+
+/* Header Dark (komponen 2277:29468, 2026-10-21): latar Dark Black/700 #221E1D dan garis bawah Dark Black/500 #3C3837 (token halaman primary tetap #1A1918, lihat B1 di designer-questions). */
+:root[data-theme='dark'] {
+  --lippo-header-bg: var(--color-dark-black-700);
+  --lippo-header-border: var(--color-dark-black-500);
+}
+
+/* Notice Dark (Side Menu 2285:32037, 2026-10-21): kartu Dark Black/900, tombol bergaris Dark Mahogany/200 tanpa isi. */
+:root[data-theme='dark'] {
+  --lippo-notice-bg: var(--color-dark-black-900);
+  --lippo-notice-btn: var(--color-dark-mahogany-200);
+  --lippo-notice-btn-bg: transparent;
+}
+
+/* Account Panel, Status panel, Toggle Dark (Figma 2310:40327, Toggle 2291:35374; 2026-10-21): garis #3C3837 (Black/500), teks peran/ikon redup #949494 (Black/300),
+   saklar Tema: jalur #3C3837, gelembung terpilih #949494 dengan ikon #F1F1F1; Toggle: jalur mati #3C3837, hidup Primary/Mahogany #9B4646. Selisih kontras gelembung Tema dicatat sebagai pertanyaan desainer (B4). */
+:root[data-theme='dark'] {
+  --lippo-panel-line: var(--color-dark-black-500);
+  --lippo-panel-muted: var(--color-dark-black-300);
+  --lippo-theme-track: var(--color-dark-black-500);
+  --lippo-theme-bubble: var(--color-dark-black-300);
+  --lippo-theme-bubble-text: var(--color-dark-primary-white);
+  --lippo-switch-off: var(--color-dark-black-500);
+  --lippo-switch-on: var(--color-dark-primary-mahogany);
+}
+
+/* Micro-Tooltip Dark (Figma page Tooltip › Micro 2691:47399: "Light #FFFFFF tersedia untuk kanvas gelap"): permukaan terang, teks gelap [DERIVED]. */
+:root[data-theme='dark'] {
+  --lippo-micro-tip-bg: var(--color-dark-primary-white);
+  --lippo-micro-tip-text: var(--color-dark-black-800);
+}
+
+/* Ganti tema (ConfigContext.onChangeMode): matikan transition per elemen selama pergantian agar semua warna berubah bersamaan, bukan
+   beranimasi bertahap. Kelas dilepas ThemeCustomization dua frame setelah tema MUI terpasang (pengaman 2 detik di ConfigContext). */
+:root.theme-switching *,
+:root.theme-switching *::before,
+:root.theme-switching *::after {
+  transition: none !important;
+}
+/* Crossfade singkat antar tampilan lama dan baru (View Transitions, bila didukung; lihat ConfigContext.onChangeMode). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 160ms;
+}

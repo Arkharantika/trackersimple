@@ -1,0 +1,34 @@
+/* Scroll Bar — Figma "Scroll Bar" v2.0 (set 2310:43007, guideline 2913:155016 / Dark 2913:155142, dibaca 2026-11-24):
+ * track 8px Black/400 #E6E9EC, thumb Black/500 #D1D6DB, radius 4 (Dark: #525252 / #3C3837 lewat lippoland-dark.css).
+ * Native-First: scroll halaman (html/body) tetap native; gaya ini hanya untuk overflow bersarang (tabel, modal, dropdown).
+ * Panjang thumb minimum 48px. Hover/drag → --lippo-scroll-thumb-hover [DERIVED] (Figma: hover ditangani browser). */
+:where(*:not(html, body)) {
+  scrollbar-width: thin; /* Firefox: tidak dapat mengatur 8px persis */
+  scrollbar-color: var(--color-black-500, #D1D6DB) var(--color-black-400, #E6E9EC);
+}
+:where(*:not(html, body))::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+:where(*:not(html, body))::-webkit-scrollbar-track {
+  background: var(--color-black-400, #E6E9EC);
+  border-radius: 4px;
+}
+:where(*:not(html, body))::-webkit-scrollbar-thumb {
+  background: var(--color-black-500, #D1D6DB);
+  border-radius: 4px;
+  min-height: 48px;
+  min-width: 48px;
+}
+:where(*:not(html, body))::-webkit-scrollbar-thumb:hover,
+:where(*:not(html, body))::-webkit-scrollbar-thumb:active {
+  background: var(--lippo-scroll-thumb-hover, var(--color-black-600, #C3CBD5));
+}
+:where(*:not(html, body))::-webkit-scrollbar-corner {
+  background: transparent;
+}
+@media (forced-colors: active) {
+  :where(*:not(html, body)) {
+    scrollbar-color: CanvasText Canvas;
+  }
+}

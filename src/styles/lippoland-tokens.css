@@ -1,0 +1,265 @@
+/* LippoLand Global Design System, token dari Figma F0h3AEYG4RbZHPFmJYWaSw. Warna (Light/Dark): digenerate oleh scripts/generate-color-tokens.mjs dari docs/figma-source/design-token-export/figma-color-variables.json (diekspor 2026-11-24). Spacing, padding, radius, font, typography, shadow: ekspor Figma 2026-10-02, dicocokkan ulang dengan Figma 2026-10-21 (tanpa selisih). Style font selain Inter dibuang oleh scripts/strip-tt-norms.mjs. Jangan edit manual. */
+:root {
+  /* Color — primitives Light Mode */
+  --color-primary-mahogany: #602626;
+  --color-primary-black: #020617;
+  --color-primary-white: #FFFFFF;
+  --color-primary-brass: #8B794F;
+  --color-black-900: var(--color-primary-black);
+  --color-black-800: #6C7583;
+  --color-black-700: #9BA4B1;
+  --color-black-600: #C3CBD5;
+  --color-black-500: #D1D6DB;
+  --color-black-400: #E6E9EC;
+  --color-black-300: #F1F5F9;
+  --color-black-200: #F9FAFB;
+  --color-black-100: var(--color-primary-white);
+  --color-mahogany-700: var(--color-primary-mahogany);
+  --color-mahogany-600: #784747;
+  --color-mahogany-500: #987272;
+  --color-mahogany-400: #D7C9C9;
+  --color-mahogany-300: #F5EBEB;
+  --color-mahogany-200: #F9F6F6;
+  --color-mahogany-100: var(--color-primary-white);
+  --color-brass-700: var(--color-primary-brass);
+  --color-brass-600: #A49572;
+  --color-brass-500: #BDB295;
+  --color-brass-400: #D6CEB8;
+  --color-brass-300: #EFEBDB;
+  --color-brass-200: #FBF9ED;
+  --color-brass-100: var(--color-primary-white);
+  --color-accent-green-text: #166534;
+  --color-accent-green-solid: #22BB68;
+  --color-accent-green-background-fill: #EDF6F2;
+  --color-accent-blue-text: #1D4ED8;
+  --color-accent-blue-solid: #4294FA;
+  --color-accent-blue-background-fill: #EFF4FF;
+  --color-accent-coral-text: #B91C1C;
+  --color-accent-coral-solid: #F05A44;
+  --color-accent-coral-background-fill: #FEF2F0;
+  --color-accent-yellow-text: #854D0E;
+  --color-accent-yellow-solid: #F0B51D;
+  --color-accent-yellow-background-fill: #FDF7E9;
+  --color-additional-forest-solid: #2E7D5B;
+  --color-additional-forest-background-fill: #E3F2EA;
+  --color-additional-violet-solid: #5D4A8E;
+  --color-additional-violet-background-fill: #EBE5F3;
+  --color-additional-ocean-solid: #2370AA;
+  --color-additional-ocean-background-fill: #E0EBF4;
+  --color-additional-orange-solid: #CF5B13;
+  --color-additional-orange-background-fill: #F3ECDA;
+  --color-additional-slate-gray-solid: #4E616E;
+  --color-additional-slate-gray-background-fill: #E7E9EC;
+  --color-additional-teal-solid: #009183;
+  --color-additional-teal-background-fill: #DFF1EE;
+
+  /* Color — primitives Dark Mode (dipakai lewat token semantik dan src/styles/lippoland-dark.css) */
+  --color-dark-primary-mahogany: #9B4646;
+  --color-dark-primary-black: #121212;
+  --color-dark-primary-white: #F1F1F1;
+  --color-dark-primary-brass: #9B8147;
+  --color-dark-black-900: var(--color-dark-primary-black);
+  --color-dark-black-800: #1A1918;
+  --color-dark-black-700: #221E1D;
+  --color-dark-black-600: #272423;
+  --color-dark-black-500: #3C3837;
+  --color-dark-black-400: #525252;
+  --color-dark-black-300: #949494;
+  --color-dark-black-200: #C4C4C4;
+  --color-dark-black-100: var(--color-dark-primary-white);
+  --color-dark-mahogany-700: #311616;
+  --color-dark-mahogany-600: #4D2323;
+  --color-dark-mahogany-500: #713333;
+  --color-dark-mahogany-400: var(--color-dark-primary-mahogany);
+  --color-dark-mahogany-300: #B96464;
+  --color-dark-mahogany-200: #C98787;
+  --color-dark-mahogany-100: #D9ABAB;
+  --color-dark-brass-700: #312917;
+  --color-dark-brass-600: #4D4123;
+  --color-dark-brass-500: #715E33;
+  --color-dark-brass-400: var(--color-dark-primary-brass);
+  --color-dark-brass-300: #B9A064;
+  --color-dark-brass-200: #C9B586;
+  --color-dark-brass-100: #DACAAA;
+  --color-dark-accent-green-solid: #9BD6B4;
+  --color-dark-accent-green-background-fill: #283D35;
+  --color-dark-accent-blue-solid: #99B4D6;
+  --color-dark-accent-blue-background-fill: #28323E;
+  --color-dark-accent-coral-solid: #EC7765;
+  --color-dark-accent-yellow-solid: #ECAA5F;
+  --color-dark-accent-yellow-background-fill: #3E3228;
+  --color-dark-accent-coral-background-fill: #3E2B28;
+  --color-dark-additional-forest-solid: #97D7BC;
+  --color-dark-additional-forest-background-fill: #283F34;
+  --color-dark-additional-slate-gray-solid: #A6BBC9;
+  --color-dark-additional-teal-solid: #99D6D0;
+  --color-dark-additional-orange-solid: #D6B099;
+  --color-dark-additional-violet-solid: #A999D6;
+  --color-dark-additional-ocean-solid: #98BCD7;
+  --color-dark-additional-teal-background-fill: #283E3C;
+  --color-dark-additional-slate-gray-background-fill: #2D3439;
+  --color-dark-additional-orange-background-fill: #3E3028;
+  --color-dark-additional-ocean-background-fill: #28353E;
+  --color-dark-additional-violet-background-fill: #2E283F;
+
+  /* Color — semantic Light Mode (Figma koleksi "Token") */
+  --color-text-primary: var(--color-primary-black);
+  --color-background-primary: var(--color-primary-white);
+  --color-border-primary: var(--color-black-400);
+  --color-border-secondary: var(--color-black-500);
+  --color-background-secondary: var(--color-black-300);
+  --color-text-secondary: var(--color-black-800);
+  --color-text-tertiary: var(--color-black-700);
+  --color-separator-primary: var(--color-black-400);
+  --color-separator-secondary: var(--color-black-500);
+  --color-status-success-text: var(--color-accent-green-text);
+  --color-status-success-tint: var(--color-accent-green-background-fill);
+  --color-status-success-border: var(--color-accent-green-solid);
+  --color-status-warning-text: var(--color-accent-yellow-text);
+  --color-status-warning-tint: var(--color-accent-yellow-background-fill);
+  --color-status-warning-border: var(--color-accent-yellow-solid);
+  --color-status-info-text: var(--color-accent-blue-text);
+  --color-status-info-tint: var(--color-accent-blue-background-fill);
+  --color-status-info-border: var(--color-accent-blue-solid);
+  --color-status-error-text: var(--color-accent-coral-text);
+  --color-status-error-tint: var(--color-accent-coral-background-fill);
+  --color-status-error-border: var(--color-accent-coral-solid);
+
+  /* Spacing */
+  --spacing-xxs: 4px;
+  --spacing-xs: 6px;
+  --spacing-sm: 8px;
+  --spacing-md: 12px;
+  --spacing-lg: 16px;
+  --spacing-xl: 20px;
+  --spacing-stack-xs: var(--spacing-xs);
+  --spacing-stack-sm: var(--spacing-sm);
+  --spacing-stack-md: var(--spacing-md);
+  --spacing-stack-lg: var(--spacing-lg);
+  --spacing-inline-xs: var(--spacing-xs);
+  --spacing-inline-sm: var(--spacing-sm);
+  --spacing-inline-md: var(--spacing-md);
+  --spacing-inline-lg: var(--spacing-lg);
+
+  /* Padding */
+  --padding-xs: 4px;
+  --padding-sm: 8px;
+  --padding-md: 12px;
+  --padding-lg: 16px;
+  --padding-xl: 20px;
+  --padding-xxl: 24px;
+  --padding-page-mobile: var(--padding-lg);
+  --padding-page-desktop: var(--padding-xxl);
+  --padding-container-mobile: var(--padding-lg);
+  --padding-container-desktop: var(--padding-lg);
+
+  /* Radius */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-container-sm: var(--radius-sm);
+  --radius-container-md: var(--radius-md);
+  --radius-container-lg: var(--radius-lg);
+
+  /* Font */
+  --font-family-inter: 'Inter', sans-serif;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-size-10: 0.625rem; /* 10px */
+  --font-size-12: 0.75rem; /* 12px */
+  --font-size-14: 0.875rem; /* 14px */
+  --font-size-16: 1rem; /* 16px */
+  --font-size-18: 1.125rem; /* 18px */
+  --font-size-20: 1.25rem; /* 20px */
+  --font-size-24: 1.5rem; /* 24px */
+  --font-size-32: 2rem; /* 32px */
+  --font-line-height-12: 12px;
+  --font-line-height-16: 16px;
+  --font-line-height-20: 20px;
+  --font-line-height-24: 24px;
+  --font-line-height-26: 26px;
+  --font-line-height-28: 28px;
+  --font-line-height-34: 34px;
+  --font-line-height-42: 42px;
+
+  /* Typography (shorthand) */
+  --typography-inter-title-32-semibold: var(--font-weight-semibold) var(--font-size-32)/var(--font-line-height-42) var(--font-family-inter);
+  --typography-inter-title-32-medium: var(--font-weight-medium) var(--font-size-32)/var(--font-line-height-42) var(--font-family-inter);
+  --typography-inter-title-32-regular: var(--font-weight-regular) var(--font-size-32)/var(--font-line-height-42) var(--font-family-inter);
+  --typography-inter-title-24-semibold: var(--font-weight-semibold) var(--font-size-24)/var(--font-line-height-34) var(--font-family-inter);
+  --typography-inter-title-24-medium: var(--font-weight-medium) var(--font-size-24)/var(--font-line-height-34) var(--font-family-inter);
+  --typography-inter-title-24-regular: var(--font-weight-regular) var(--font-size-24)/var(--font-line-height-34) var(--font-family-inter);
+  --typography-inter-title-20-semibold: var(--font-weight-semibold) var(--font-size-20)/var(--font-line-height-28) var(--font-family-inter);
+  --typography-inter-title-20-medium: var(--font-weight-medium) var(--font-size-20)/var(--font-line-height-28) var(--font-family-inter);
+  --typography-inter-title-20-regular: var(--font-weight-regular) var(--font-size-20)/var(--font-line-height-28) var(--font-family-inter);
+  --typography-inter-title-18-semibold: var(--font-weight-semibold) var(--font-size-18)/var(--font-line-height-26) var(--font-family-inter);
+  --typography-inter-title-18-medium: var(--font-weight-medium) var(--font-size-18)/var(--font-line-height-26) var(--font-family-inter);
+  --typography-inter-title-18-regular: var(--font-weight-regular) var(--font-size-18)/var(--font-line-height-26) var(--font-family-inter);
+  --typography-inter-body-16-semibold: var(--font-weight-semibold) var(--font-size-16)/var(--font-line-height-24) var(--font-family-inter);
+  --typography-inter-body-16-medium: var(--font-weight-medium) var(--font-size-16)/var(--font-line-height-24) var(--font-family-inter);
+  --typography-inter-body-16-regular: var(--font-weight-regular) var(--font-size-16)/var(--font-line-height-24) var(--font-family-inter);
+  --typography-inter-body-14-semibold: var(--font-weight-semibold) var(--font-size-14)/var(--font-line-height-20) var(--font-family-inter);
+  --typography-inter-body-14-medium: var(--font-weight-medium) var(--font-size-14)/var(--font-line-height-20) var(--font-family-inter);
+  --typography-inter-body-14-regular: var(--font-weight-regular) var(--font-size-14)/var(--font-line-height-20) var(--font-family-inter);
+  --typography-inter-body-12-semibold: var(--font-weight-semibold) var(--font-size-12)/var(--font-line-height-16) var(--font-family-inter);
+  --typography-inter-body-12-medium: var(--font-weight-medium) var(--font-size-12)/var(--font-line-height-16) var(--font-family-inter);
+  --typography-inter-body-12-regular: var(--font-weight-regular) var(--font-size-12)/var(--font-line-height-16) var(--font-family-inter);
+  --typography-inter-body-10-semibold: var(--font-weight-semibold) var(--font-size-10)/var(--font-line-height-12) var(--font-family-inter);
+  --typography-inter-body-10-medium: var(--font-weight-medium) var(--font-size-10)/var(--font-line-height-12) var(--font-family-inter);
+  --typography-inter-body-10-regular: var(--font-weight-regular) var(--font-size-10)/var(--font-line-height-12) var(--font-family-inter);
+
+  /* Shadow */
+  --shadow-elevation-4: 0 4px 16px 0 rgba(96, 38, 38, 0.04);
+}
+
+/* Color — semantic Dark Mode (Figma koleksi "Token", mode Dark). Aktif bila <html data-theme="dark"> (:root[...] agar menang atas :root tanpa bergantung urutan CSS). */
+:root[data-theme='dark'] {
+  --color-text-primary: var(--color-dark-primary-white);
+  --color-background-primary: var(--color-dark-black-800);
+  --color-border-primary: var(--color-dark-black-400);
+  --color-border-secondary: var(--color-dark-black-500);
+  --color-background-secondary: var(--color-dark-black-600);
+  --color-text-secondary: var(--color-dark-black-200);
+  --color-text-tertiary: var(--color-dark-black-300);
+  --color-separator-primary: var(--color-dark-black-400);
+  --color-separator-secondary: var(--color-dark-black-500);
+  --color-status-success-text: var(--color-dark-accent-green-solid);
+  --color-status-success-tint: var(--color-dark-accent-green-background-fill);
+  --color-status-success-border: var(--color-dark-accent-green-solid);
+  --color-status-warning-text: var(--color-dark-accent-yellow-solid);
+  --color-status-warning-tint: var(--color-dark-accent-yellow-background-fill);
+  --color-status-warning-border: var(--color-dark-accent-yellow-solid);
+  --color-status-info-text: var(--color-dark-accent-blue-solid);
+  --color-status-info-tint: var(--color-dark-accent-blue-background-fill);
+  --color-status-info-border: var(--color-dark-accent-blue-solid);
+  --color-status-error-text: var(--color-dark-accent-coral-solid);
+  --color-status-error-tint: var(--color-dark-accent-coral-background-fill);
+  --color-status-error-border: var(--color-dark-accent-coral-solid);
+}
+
+/* Typography utility classes */
+.text-inter-title-32-semibold { font: var(--typography-inter-title-32-semibold); letter-spacing: 0; } /* Inter/Title 32/Semibold */
+.text-inter-title-32-medium { font: var(--typography-inter-title-32-medium); letter-spacing: 0; } /* Inter/Title 32/Medium */
+.text-inter-title-32-regular { font: var(--typography-inter-title-32-regular); letter-spacing: 0; } /* Inter/Title 32/Regular */
+.text-inter-title-24-semibold { font: var(--typography-inter-title-24-semibold); letter-spacing: 0; } /* Inter/Title 24/Semibold */
+.text-inter-title-24-medium { font: var(--typography-inter-title-24-medium); letter-spacing: 0; } /* Inter/Title 24/Medium */
+.text-inter-title-24-regular { font: var(--typography-inter-title-24-regular); letter-spacing: 0; } /* Inter/Title 24/Regular */
+.text-inter-title-20-semibold { font: var(--typography-inter-title-20-semibold); letter-spacing: 0; } /* Inter/Title 20/Semibold */
+.text-inter-title-20-medium { font: var(--typography-inter-title-20-medium); letter-spacing: 0; } /* Inter/Title 20/Medium */
+.text-inter-title-20-regular { font: var(--typography-inter-title-20-regular); letter-spacing: 0; } /* Inter/Title 20/Regular */
+.text-inter-title-18-semibold { font: var(--typography-inter-title-18-semibold); letter-spacing: 0; } /* Inter/Title 18/Semibold */
+.text-inter-title-18-medium { font: var(--typography-inter-title-18-medium); letter-spacing: 0; } /* Inter/Title 18/Medium */
+.text-inter-title-18-regular { font: var(--typography-inter-title-18-regular); letter-spacing: 0; } /* Inter/Title 18/Regular */
+.text-inter-body-16-semibold { font: var(--typography-inter-body-16-semibold); letter-spacing: 0; } /* Inter/Body 16/Semibold */
+.text-inter-body-16-medium { font: var(--typography-inter-body-16-medium); letter-spacing: 0; } /* Inter/Body 16/Medium */
+.text-inter-body-16-regular { font: var(--typography-inter-body-16-regular); letter-spacing: 0; } /* Inter/Body 16/Regular */
+.text-inter-body-14-semibold { font: var(--typography-inter-body-14-semibold); letter-spacing: 0; } /* Inter/Body 14/Semibold */
+.text-inter-body-14-medium { font: var(--typography-inter-body-14-medium); letter-spacing: 0; } /* Inter/Body 14/Medium */
+.text-inter-body-14-regular { font: var(--typography-inter-body-14-regular); letter-spacing: 0; } /* Inter/Body 14/Regular */
+.text-inter-body-12-semibold { font: var(--typography-inter-body-12-semibold); letter-spacing: 0; } /* Inter/Body 12/Semibold */
+.text-inter-body-12-medium { font: var(--typography-inter-body-12-medium); letter-spacing: 0; } /* Inter/Body 12/Medium */
+.text-inter-body-12-regular { font: var(--typography-inter-body-12-regular); letter-spacing: 0; } /* Inter/Body 12/Regular */
+.text-inter-body-10-semibold { font: var(--typography-inter-body-10-semibold); letter-spacing: 0; } /* Inter/Body 10/Semibold */
+.text-inter-body-10-medium { font: var(--typography-inter-body-10-medium); letter-spacing: 0; } /* Inter/Body 10/Medium */
+.text-inter-body-10-regular { font: var(--typography-inter-body-10-regular); letter-spacing: 0; } /* Inter/Body 10/Regular */

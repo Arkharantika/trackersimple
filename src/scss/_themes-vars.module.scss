@@ -1,0 +1,183 @@
+// ==============================|| LIPPOLAND GLOBAL DESIGN SYSTEM ||============================== //
+// Light mode dipetakan dari Figma "Global Design System" (Primitives), lihat src/styles/lippoland-tokens.css.
+// Nilai bertanda [DERIVED] belum ada di Figma (Berry butuh shade lebih gelap untuk hover) - perlu ditambahkan ke Figma.
+
+// paper & background
+$paper: #ffffff; // Color/Primary/White
+
+// CATATAN: Berry memakai "secondary" untuk CTA utama (tombol, judul, menu terpilih).
+// Maka di project ini: secondary = Mahogany (warna brand utama), primary = Brass (aksen).
+
+// primary -> Brass (aksen)
+$primaryLight: #efebdb; // Color/Brass/300
+$primaryMain: #8b794f; // Color/Primary/Brass (Brass/700)
+$primaryDark: #6f613f; // [DERIVED] Brass 700 -20%
+$primary200: #d6ceb8; // Color/Brass/400
+$primary800: #53492f; // [DERIVED] Brass 700 -40%
+
+// secondary -> Mahogany (warna brand utama / CTA)
+$secondaryLight: #f5ebeb; // Color/Mahogany/300
+$secondaryMain: #602626; // Color/Primary/Mahogany (Mahogany/700)
+$secondaryDark: #4d1e1e; // [DERIVED] Mahogany 700 -20%
+$secondary200: #d7c9c9; // Color/Mahogany/400
+$secondary800: #3a1717; // [DERIVED] Mahogany 700 -40%
+
+// success Colors -> Accent Green
+$successLight: #edf6f2; // Color/Accent/Green/Background Fill
+$success200: #e3f2ea; // Color/Additional/Forest/Background Fill
+$successMain: #22bb68; // Color/Accent/Green/Solid
+$successDark: #2e7d5b; // Color/Additional/Forest/Solid
+
+// error -> Accent Coral
+$errorLight: #fef2f0; // Color/Accent/Coral/Background Fill
+$errorMain: #f05a44; // Color/Accent/Coral/Solid
+$errorDark: #c04836; // [DERIVED] Coral -20%
+
+// orange -> Additional Orange
+$orangeLight: #f3ecda; // Color/Additional/Orange/Background Fill
+$orangeMain: #cf5b13; // Color/Additional/Orange/Solid
+$orangeDark: #cf5b13; // Color/Additional/Orange/Solid
+
+// warning -> Accent Yellow
+$warningLight: #fdf7e9; // Color/Accent/Yellow/Background Fill
+$warningMain: #f0b51d; // Color/Accent/Yellow/Solid
+$warningDark: #f0b51d; // Color/Accent/Yellow/Solid
+
+// grey -> Black scale
+$grey50: #f1f5f9; // Color/Black/200
+$grey100: #f1f5f9; // Color/Black/200 (background main content)
+$grey200: #e6e9ec; // Color/Black/300 (divider)
+$grey300: #d1d6db; // Color/Black/400
+$grey500: #6c7583; // Color/Black/700 (text secondary)
+$grey600: #6c7583; // Color/Black/700
+$grey700: #020617; // Color/Black/800 (text primary)
+$grey900: #020617; // Color/Primary/Black (heading)
+
+// ==============================|| DARK THEME VARIANTS ||============================== //
+// Figma Primitives "Color/Dark Mode/*" (2026-10-20, docs/figma-source/design-token-export/figma-color-variables.json).
+// Pemetaan peran ke palet MUI: background/text/divider dari koleksi Token mode Dark; primary/secondary memakai skala 300
+// sebagai warna aksi (Sample Dark Mode 2105:128186 memakai #B96464 untuk tombol/aksen) [DERIVED].
+
+// paper & background (Token: background-primary = Black/800, background-secondary = Black/600)
+$darkBackground: #272423; // Color/Dark Mode/Black/600 (background-secondary, latar halaman)
+$darkPaper: #1a1918; // Color/Dark Mode/Black/800 (background-primary, kartu)
+
+// dark 800 & 900
+$darkLevel1: #221e1d; // Color/Dark Mode/Black/700
+$darkLevel2: #3c3837; // Color/Dark Mode/Black/500
+
+// primary dark (Brass)
+$darkPrimaryLight: #4d4123; // Color/Dark Mode/Brass/600
+$darkPrimaryMain: #b9a064; // Color/Dark Mode/Brass/300 [DERIVED: peran aksi]
+$darkPrimaryDark: #9b8147; // Color/Dark Mode/Brass/400
+$darkPrimary200: #c9b586; // Color/Dark Mode/Brass/200
+$darkPrimary800: #715e33; // Color/Dark Mode/Primary/Brass
+
+// secondary dark (Mahogany)
+$darkSecondaryLight: #4d2323; // Color/Dark Mode/Mahogany/600
+$darkSecondaryMain: #b96464; // Color/Dark Mode/Mahogany/300 [DERIVED: peran aksi, Sample Dark Mode]
+$darkSecondaryDark: #9b4646; // Color/Dark Mode/Mahogany/400
+$darkSecondary200: #c98787; // Color/Dark Mode/Mahogany/200
+$darkSecondary800: #9b4646; // Color/Dark Mode/Primary/Mahogany (sinkron Figma 2026-10-21: sebelumnya #713333)
+
+// accent dark (Main / Complementary)
+$darkSuccessLight: #283d35; // Color/Dark Mode/Accent/Green/Complementary
+$darkSuccessMain: #9bd6b4; // Color/Dark Mode/Accent/Green/Main
+$darkErrorLight: #3e2b28; // Color/Dark Mode/Accent/Coral/Complementary
+$darkErrorMain: #ec7765; // Color/Dark Mode/Accent/Coral/Main (sinkron Figma 2026-10-21: sebelumnya #d6a199)
+$darkWarningLight: #3e3228; // Color/Dark Mode/Accent/Yellow/Complementary
+$darkWarningMain: #d6b699; // Color/Dark Mode/Accent/Yellow/Main
+
+// text variants (Token: text-primary = Primary/White, text-secondary = Black/200, text-tertiary = Black/300)
+$darkTextTitle: #f1f1f1; // Color/Dark Mode/Primary/White
+$darkTextPrimary: #f1f1f1; // Color/Dark Mode/Primary/White
+$darkTextSecondary: #c4c4c4; // Color/Dark Mode/Black/200
+$darkDivider: #525252; // Color/Dark Mode/Black/400 (border/separator-primary)
+
+// ==============================|| JAVASCRIPT ||============================== //
+
+:export {
+  // paper & background
+  paper: $paper;
+
+  // primary
+  primaryLight: $primaryLight;
+  primary200: $primary200;
+  primaryMain: $primaryMain;
+  primaryDark: $primaryDark;
+  primary800: $primary800;
+
+  // secondary
+  secondaryLight: $secondaryLight;
+  secondary200: $secondary200;
+  secondaryMain: $secondaryMain;
+  secondaryDark: $secondaryDark;
+  secondary800: $secondary800;
+
+  // success
+  successLight: $successLight;
+  success200: $success200;
+  successMain: $successMain;
+  successDark: $successDark;
+
+  // error
+  errorLight: $errorLight;
+  errorMain: $errorMain;
+  errorDark: $errorDark;
+
+  // orange
+  orangeLight: $orangeLight;
+  orangeMain: $orangeMain;
+  orangeDark: $orangeDark;
+
+  // warning
+  warningLight: $warningLight;
+  warningMain: $warningMain;
+  warningDark: $warningDark;
+
+  // grey
+  grey50: $grey50;
+  grey100: $grey100;
+  grey200: $grey200;
+  grey300: $grey300;
+  grey500: $grey500;
+  grey600: $grey600;
+  grey700: $grey700;
+  grey900: $grey900;
+
+  // ==============================|| DARK THEME VARIANTS ||============================== //
+
+  // paper & background
+  darkPaper: $darkPaper;
+  darkBackground: $darkBackground;
+
+  // dark 800 & 900
+  darkLevel1: $darkLevel1;
+  darkLevel2: $darkLevel2;
+
+  // text variants
+  darkTextTitle: $darkTextTitle;
+  darkTextPrimary: $darkTextPrimary;
+  darkTextSecondary: $darkTextSecondary;
+  darkDivider: $darkDivider;
+  darkSuccessLight: $darkSuccessLight;
+  darkSuccessMain: $darkSuccessMain;
+  darkErrorLight: $darkErrorLight;
+  darkErrorMain: $darkErrorMain;
+  darkWarningLight: $darkWarningLight;
+  darkWarningMain: $darkWarningMain;
+
+  // primary dark
+  darkPrimaryLight: $darkPrimaryLight;
+  darkPrimaryMain: $darkPrimaryMain;
+  darkPrimaryDark: $darkPrimaryDark;
+  darkPrimary200: $darkPrimary200;
+  darkPrimary800: $darkPrimary800;
+
+  // secondary dark
+  darkSecondaryLight: $darkSecondaryLight;
+  darkSecondaryMain: $darkSecondaryMain;
+  darkSecondaryDark: $darkSecondaryDark;
+  darkSecondary200: $darkSecondary200;
+  darkSecondary800: $darkSecondary800;
+}

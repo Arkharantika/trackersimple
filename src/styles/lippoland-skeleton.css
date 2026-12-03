@@ -1,0 +1,122 @@
+/* Skeleton yang mengikuti konten (LippoSkeleton). Pulse sesuai guideline Skeleton v2.0 (2990:82130): opacity 0.4 → 1, 1.6 s ease-in-out. Aktif hanya di dalam [data-lippo-skeleton='true'].
+   Figma Layout › Skeleton (2713:64140, dibaca 2026-10-26): bidang abu Black/400 (#E6E9EC) radius 4; kartu, border, header tabel, dan kotak input tetap tampil. */
+
+:root {
+  --lippo-skeleton-bg: var(--color-black-400, #e6e9ec);
+}
+
+@keyframes lippo-sk-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+[data-lippo-skeleton='true'] {
+  pointer-events: none;
+  user-select: none;
+  cursor: progress;
+}
+
+/* semua teks disamarkan; bar abu dibuat dari elemen yang memuat teks (ditandai data-sk-text oleh LippoSkeleton) */
+[data-lippo-skeleton='true'] * {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  text-shadow: none !important;
+  caret-color: transparent;
+}
+
+[data-lippo-skeleton='true'] ::placeholder {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
+[data-lippo-skeleton='true'] [data-sk-text] {
+  background-color: var(--lippo-skeleton-bg) !important;
+  background-clip: content-box;
+  border-radius: 4px;
+  animation: lippo-sk-pulse 1.6s ease-in-out infinite;
+}
+
+/* lebar bar mengikuti teks, kecuali sel tabel/daftar/tombol yang lebarnya ditentukan induk */
+[data-lippo-skeleton='true'] [data-sk-text]:not(td):not(th):not(li):not(button) {
+  width: fit-content;
+  max-width: 100%;
+}
+
+/* komponen berlatar warna menjadi blok abu rata */
+[data-lippo-skeleton='true'] .MuiButton-root,
+[data-lippo-skeleton='true'] .MuiIconButton-root,
+[data-lippo-skeleton='true'] .MuiChip-root,
+[data-lippo-skeleton='true'] .MuiAvatar-root,
+[data-lippo-skeleton='true'] .MuiBadge-badge {
+  background-color: var(--lippo-skeleton-bg) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  animation: lippo-sk-pulse 1.6s ease-in-out infinite;
+}
+
+/* ikon dan grafik SVG menjadi kotak; isi gambarnya disembunyikan */
+[data-lippo-skeleton='true'] svg {
+  background-color: var(--lippo-skeleton-bg) !important;
+  border-radius: 4px;
+  animation: lippo-sk-pulse 1.6s ease-in-out infinite;
+}
+
+[data-lippo-skeleton='true'] svg * {
+  opacity: 0;
+}
+
+/* permukaan berwarna (mis. kartu KPI): beri atribut data-sk-surface pada elemennya agar menjadi blok abu; hiasan di dalamnya disembunyikan */
+[data-lippo-skeleton='true'] [data-sk-surface] {
+  background: var(--lippo-skeleton-bg) !important;
+  background-image: none !important;
+}
+
+[data-lippo-skeleton='true'] [data-sk-surface] [aria-hidden='true'] {
+  opacity: 0;
+}
+
+/* gambar: konten digeser keluar kotak sehingga hanya latar abu yang terlihat */
+[data-lippo-skeleton='true'] img,
+[data-lippo-skeleton='true'] video {
+  background-color: var(--lippo-skeleton-bg);
+  object-position: -9999px 0;
+  border-radius: 4px;
+}
+
+/* kotak input tetap, isinya kosong */
+[data-lippo-skeleton='true'] input,
+[data-lippo-skeleton='true'] textarea {
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+}
+
+[data-lippo-skeleton='true'] .MuiSwitch-track {
+  background-color: var(--lippo-skeleton-bg) !important;
+  opacity: 1 !important;
+}
+
+[data-lippo-skeleton='true'] .MuiSwitch-thumb {
+  background-color: var(--color-background-primary, #fff) !important;
+  box-shadow: none !important;
+}
+
+[data-lippo-skeleton='true'] .MuiLinearProgress-bar {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-lippo-skeleton='true'] [data-sk-text],
+  [data-lippo-skeleton='true'] .MuiButton-root,
+  [data-lippo-skeleton='true'] .MuiIconButton-root,
+  [data-lippo-skeleton='true'] .MuiChip-root,
+  [data-lippo-skeleton='true'] .MuiAvatar-root,
+  [data-lippo-skeleton='true'] .MuiBadge-badge,
+  [data-lippo-skeleton='true'] svg {
+    animation: none;
+  }
+}
