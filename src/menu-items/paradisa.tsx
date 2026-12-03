@@ -6,6 +6,7 @@ import {
   House,
   PiggyBank,
   SlidersHorizontal,
+  UserCircle,
   UsersThree
 } from '@phosphor-icons/react';
 import { NavItemType } from 'types';
@@ -63,6 +64,14 @@ const paradisaMenu: NavItemType = {
       type: 'item',
       url: '/analitik',
       icon: ChartBar,
+      breadcrumbs: true
+    },
+    {
+      id: 'personal',
+      title: 'Data Per Person',
+      type: 'item',
+      url: '/personal',
+      icon: UserCircle,
       breadcrumbs: true
     },
     {

@@ -143,7 +143,10 @@ const Breadcrumbs = ({
             setItem(collapse);
           }
         } else if (collapse.type && collapse.type === 'item') {
-          if (customLocation === collapse.url) {
+          if (
+            customLocation === collapse.url ||
+            (collapse.url && collapse.url !== '/' && customLocation.startsWith(`${collapse.url}/`))
+          ) {
             setMain(menu);
             setItem(collapse);
           }
@@ -229,9 +232,15 @@ const Breadcrumbs = ({
   // items
   if ((item && item.type === 'item') || (item?.type === 'group' && item?.url) || custom) {
     itemTitle = item?.title;
+    const isSubRoute = Boolean(item?.url && item.url !== '/' && pathname.startsWith(`${item.url}/`));
 
     ItemIcon = item?.icon ? item.icon : IconTreeStructure;
-    itemContent = (
+    itemContent = isSubRoute ? (
+      <Typography component={Link} href={item!.url!} variant="subtitle1" sx={linkSX} color="text.secondary">
+        {icons && <ItemIcon style={iconSX} />}
+        {itemTitle}
+      </Typography>
+    ) : (
       <Typography variant="subtitle1" aria-current="page" sx={{ ...linkSX }}>
         {icons && <ItemIcon style={iconSX} />}
         {itemTitle}
@@ -252,6 +261,11 @@ const Breadcrumbs = ({
         </Typography>
         {ancestorLinks.length > 0 ? ancestorLinks : mainContent}
         {itemContent}
+        {isSubRoute && (
+          <Typography variant="subtitle1" aria-current="page" sx={{ ...linkSX, color: 'var(--color-text-primary)', fontWeight: 500 }}>
+            Detail
+          </Typography>
+        )}
       </MuiBreadcrumbs>
     );
 

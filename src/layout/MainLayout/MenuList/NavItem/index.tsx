@@ -83,9 +83,11 @@ const NavItem = ({ item, level, isParents = false, setSelectedID }: NavItemProps
     }
   };
 
-  // active menu item on page load
+  // active menu item on page load (termasuk sub-halaman seperti /personal/[memberKey])
   useEffect(() => {
-    if (pathname === item.url) handlerActiveItem(item.id!);
+    if (pathname === item.url || (item.url && item.url !== '/' && pathname.startsWith(`${item.url}/`))) {
+      handlerActiveItem(item.id!);
+    }
     // eslint-disable-next-line
   }, [pathname]);
 

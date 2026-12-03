@@ -105,6 +105,7 @@ paradisa-tracker/
         │   ├── layout.tsx           # Membungkus halaman dengan MainLayout (tanpa AuthGuard)
         │   ├── page.tsx             # Route "/" — Ringkasan & Input + Riwayat Transaksi Lintas Bulan
         │   ├── analitik/page.tsx    # Route "/analitik" — Analitik Multi-User & Rentang Tanggal (3 Tab: Ringkasan, Kategori & Pola, User & Dompet)
+        │   ├── personal/            # Route "/personal" & "/personal/[memberKey]" — Daftar Data Per Person & Halaman Khusus User (transaksi, analitik, tabungan, hutang, rutin)
         │   ├── budget-kategori/page.tsx  # Route "/budget-kategori" — Budget amplop per kategori
         │   └── rutin-tabungan/page.tsx   # Route "/rutin-tabungan" — Tagihan rutin 1-klik & Target tabungan
         └── api/                     # 10 Route Handler Next.js (force-dynamic, terhubung ke MongoDB Atlas)
