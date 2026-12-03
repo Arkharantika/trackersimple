@@ -19,6 +19,11 @@ function normalizeMonth(value) {
   return /^\d{4}-\d{2}$/.test(str) ? str : getCurrentMonth();
 }
 
+function normalizeDate(value) {
+  const str = String(value || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(str) ? str : '';
+}
+
 function styleHeaderRow(row, fillArgb = 'FF4F46E5') {
   row.height = 24;
   row.eachCell((cell) => {
@@ -36,12 +41,33 @@ export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const month = normalizeMonth(searchParams.get('month'));
+    const rawRangeMode = String(searchParams.get('rangeMode') || 'month').trim();
+    const rangeMode = ['month', 'custom', 'all'].includes(rawRangeMode) ? rawRangeMode : 'month';
+    let startDate = normalizeDate(searchParams.get('startDate'));
+    let endDate = normalizeDate(searchParams.get('endDate'));
+    if (startDate && endDate && startDate > endDate) {
+      [startDate, endDate] = [endDate, startDate];
+    }
+
+    let txFilter = { month };
+    let periodTitle = `Bulan ${month}`;
+    let fileSuffix = month;
+
+    if (rangeMode === 'all') {
+      txFilter = {};
+      periodTitle = 'Semua Waktu';
+      fileSuffix = 'semua-waktu';
+    } else if (rangeMode === 'custom' && startDate && endDate) {
+      txFilter = { date: { $gte: startDate, $lte: endDate } };
+      periodTitle = `${startDate} s/d ${endDate}`;
+      fileSuffix = `${startDate}_sd_${endDate}`;
+    }
 
     const db = await getDb();
     const [txDocs, budgetDoc, goalDocs] = await Promise.all([
       db
         .collection('transactions')
-        .find({ month })
+        .find(txFilter)
         .sort({ date: -1, createdAt: -1 })
         .toArray(),
       db.collection('budgets').findOne({ month }),
@@ -176,7 +202,7 @@ export async function GET(request) {
       { width: 16 }
     ];
 
-    const titleRow = sumSheet.addRow([`Paradisa Tracker — Laporan Keuangan Bulan ${month}`]);
+    const titleRow = sumSheet.addRow([`Paradisa Tracker — Laporan Keuangan (${periodTitle})`]);
     titleRow.font = { bold: true, size: 14, color: { argb: 'FF1E1B4B' } };
     titleRow.height = 28;
     sumSheet.mergeCells('A1:D1');
@@ -339,7 +365,7 @@ export async function GET(request) {
       status: 200,
       headers: {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="paradisa-tracker-${month}.xlsx"`,
+        'Content-Disposition': `attachment; filename="paradisa-tracker-${fileSuffix}.xlsx"`,
         'Cache-Control': 'no-store'
       }
     });

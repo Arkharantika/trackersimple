@@ -5,12 +5,14 @@ import {
   CAT_COLORS,
   ROLES,
   WALLETS,
+  countDaysInclusive,
   formatCompactRupiah,
   formatRupiah,
-  getMonthShortLabel
+  getMonthShortLabel,
+  shiftDateDays
 } from '@/lib/constants';
 
-export default function ChartsView({ month, transactions, trend }) {
+export default function ChartsView({ month, rangeMode, startDate, endDate, periodLabel, transactions, trend }) {
   const { roleStats, walletStats, categoryBreakdown, totalExpense, dailyBars, maxDaily } = useMemo(() => {
     const rMap = {};
     ROLES.forEach((r) => {
@@ -23,7 +25,7 @@ export default function ChartsView({ month, transactions, trend }) {
     });
 
     const byCat = {};
-    const dailyMap = {};
+    const dailyByDate = {};
     let totExp = 0;
 
     transactions.forEach((tx) => {
@@ -42,21 +44,34 @@ export default function ChartsView({ month, transactions, trend }) {
         wMap[wKey].expense += tx.amount;
         byCat[tx.category] = (byCat[tx.category] || 0) + tx.amount;
 
-        const dayNum = Number(String(tx.date || '').slice(8, 10));
-        if (dayNum >= 1 && dayNum <= 31) {
-          dailyMap[dayNum] = (dailyMap[dayNum] || 0) + tx.amount;
+        if (tx.date && /^\d{4}-\d{2}-\d{2}$/.test(tx.date)) {
+          dailyByDate[tx.date] = (dailyByDate[tx.date] || 0) + tx.amount;
         }
       }
     });
 
-    const [y, m] = month.split('-').map(Number);
-    const daysInMonth = new Date(y, m, 0).getDate();
     const days = [];
     let maxD = 0;
-    for (let d = 1; d <= daysInMonth; d++) {
-      const val = dailyMap[d] || 0;
-      if (val > maxD) maxD = val;
-      days.push({ day: d, value: val });
+
+    if (rangeMode === 'custom' && startDate && endDate && countDaysInclusive(startDate, endDate) <= 62) {
+      const totalDays = countDaysInclusive(startDate, endDate);
+      const multiMonth = startDate.slice(0, 7) !== endDate.slice(0, 7);
+      for (let i = 0; i < totalDays; i++) {
+        const dStr = shiftDateDays(startDate, i);
+        const val = dailyByDate[dStr] || 0;
+        if (val > maxD) maxD = val;
+        const label = multiMonth ? `${Number(dStr.slice(8, 10))}/${Number(dStr.slice(5, 7))}` : String(Number(dStr.slice(8, 10)));
+        days.push({ key: dStr, label, titleDate: dStr, value: val });
+      }
+    } else {
+      const [y, m] = month.split('-').map(Number);
+      const daysInMonth = new Date(y, m, 0).getDate();
+      for (let d = 1; d <= daysInMonth; d++) {
+        const dStr = `${month}-${String(d).padStart(2, '0')}`;
+        const val = dailyByDate[dStr] || 0;
+        if (val > maxD) maxD = val;
+        days.push({ key: dStr, label: String(d), titleDate: dStr, value: val });
+      }
     }
 
     return {
@@ -69,7 +84,7 @@ export default function ChartsView({ month, transactions, trend }) {
       dailyBars: days,
       maxDaily: maxD
     };
-  }, [month, transactions]);
+  }, [month, rangeMode, startDate, endDate, transactions]);
 
   const maxTrendValue = useMemo(() => {
     let max = 0;
@@ -87,7 +102,9 @@ export default function ChartsView({ month, transactions, trend }) {
         <div className="card-header">
           <div>
             <h2>Ringkasan per Anggota Keluarga</h2>
-            <p className="muted small-text">Perbandingan pengeluaran & pemasukan Suami, Istri, dan Anak bulan ini.</p>
+            <p className="muted small-text">
+              Perbandingan pengeluaran & pemasukan Suami, Istri, dan Anak ({periodLabel || month}).
+            </p>
           </div>
         </div>
         <div className="role-cards-grid">
@@ -180,14 +197,14 @@ export default function ChartsView({ month, transactions, trend }) {
       <section className="card">
         <div className="card-header">
           <div>
-            <h2>Pengeluaran Harian ({month})</h2>
+            <h2>Pengeluaran Harian ({rangeMode === 'custom' ? periodLabel : month})</h2>
             <p className="muted small-text">Arahkan kursor / ketuk batang untuk melihat pengeluaran per tanggal.</p>
           </div>
           <span className="muted small-text">Puncak: {formatRupiah(maxDaily)}</span>
         </div>
 
         {maxDaily === 0 ? (
-          <p className="empty-text">Belum ada pengeluaran di bulan ini.</p>
+          <p className="empty-text">Belum ada pengeluaran pada periode ini.</p>
         ) : (
           <div className="daily-chart-scroll">
             <div className="daily-chart">
@@ -196,14 +213,14 @@ export default function ChartsView({ month, transactions, trend }) {
                 return (
                   <div
                     className="daily-col"
-                    key={d.day}
-                    title={`Tgl ${d.day}: ${formatRupiah(d.value)}`}
+                    key={d.key}
+                    title={`${d.titleDate}: ${formatRupiah(d.value)}`}
                   >
                     <div
                       className={`daily-bar ${d.value > 0 ? 'has-val' : ''}`}
                       style={{ height: `${h}px` }}
                     />
-                    <span className="daily-label">{d.day}</span>
+                    <span className="daily-label">{d.label}</span>
                   </div>
                 );
               })}

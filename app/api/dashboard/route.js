@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/mongodb';
-import { normalizeRole, normalizeWallet, shiftMonth } from '@/lib/constants';
+import {
+  countDaysInclusive,
+  getMonthDateRange,
+  normalizeRole,
+  normalizeWallet,
+  shiftDateDays,
+  shiftMonth
+} from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,25 +22,90 @@ function normalizeMonth(value) {
   return /^\d{4}-\d{2}$/.test(str) ? str : getCurrentMonth();
 }
 
+function normalizeDate(value) {
+  const str = String(value || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(str) ? str : '';
+}
+
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
     const month = normalizeMonth(searchParams.get('month'));
-    const prevMonth = shiftMonth(month, -1);
+    const rawRangeMode = String(searchParams.get('rangeMode') || 'month').trim();
+    const rangeMode = ['month', 'custom', 'all'].includes(rawRangeMode) ? rawRangeMode : 'month';
 
+    let startDate = normalizeDate(searchParams.get('startDate'));
+    let endDate = normalizeDate(searchParams.get('endDate'));
+
+    if (rangeMode === 'custom') {
+      if (!startDate || !endDate) {
+        const fallback = getMonthDateRange(month);
+        startDate = startDate || fallback.startDate;
+        endDate = endDate || fallback.endDate;
+      }
+      if (startDate > endDate) {
+        const tmp = startDate;
+        startDate = endDate;
+        endDate = tmp;
+      }
+    } else if (rangeMode === 'month') {
+      const mr = getMonthDateRange(month);
+      startDate = mr.startDate;
+      endDate = mr.endDate;
+    } else {
+      startDate = '';
+      endDate = '';
+    }
+
+    const prevMonth = shiftMonth(month, -1);
     const sixMonths = [];
     for (let i = 5; i >= 0; i--) {
       sixMonths.push(shiftMonth(month, -i));
     }
 
+    // Query transaksi sesuai periode ringkasan yang dipilih
+    let periodFilter = { month };
+    if (rangeMode === 'all') {
+      periodFilter = {};
+    } else if (rangeMode === 'custom') {
+      periodFilter = { date: { $gte: startDate, $lte: endDate } };
+    }
+
+    // Query pembanding periode sebelumnya (hanya jika custom; untuk mode 'month' diambil dari trendAgg)
+    let prevCustomRange = null;
+    if (rangeMode === 'custom') {
+      const spanDays = countDaysInclusive(startDate, endDate);
+      const prevEnd = shiftDateDays(startDate, -1);
+      const prevStart = shiftDateDays(prevEnd, -(spanDays - 1));
+      prevCustomRange = { startDate: prevStart, endDate: prevEnd };
+    }
+
     const FEED_LIMIT = 80;
     const db = await getDb();
-    const [txDocs, feedDocs, feedTotal, trendAgg, budgetDoc, recurringDocs, goalDocs] = await Promise.all([
-      db
-        .collection('transactions')
-        .find({ month })
-        .sort({ date: -1, createdAt: -1 })
-        .toArray(),
+    const [
+      periodDocs,
+      monthDocs,
+      prevCustomAgg,
+      feedDocs,
+      feedTotal,
+      trendAgg,
+      budgetDoc,
+      recurringDocs,
+      goalDocs
+    ] = await Promise.all([
+      db.collection('transactions').find(periodFilter).sort({ date: -1, createdAt: -1 }).toArray(),
+      rangeMode === 'month'
+        ? Promise.resolve(null)
+        : db.collection('transactions').find({ month }).sort({ date: -1, createdAt: -1 }).toArray(),
+      prevCustomRange
+        ? db
+            .collection('transactions')
+            .aggregate([
+              { $match: { date: { $gte: prevCustomRange.startDate, $lte: prevCustomRange.endDate } } },
+              { $group: { _id: '$type', total: { $sum: '$amount' } } }
+            ])
+            .toArray()
+        : Promise.resolve(null),
       db
         .collection('transactions')
         .find({})
@@ -76,7 +148,8 @@ export async function GET(request) {
       };
     };
 
-    const transactions = txDocs.map(mapTx);
+    const transactions = periodDocs.map(mapTx);
+    const monthTransactions = rangeMode === 'month' ? transactions : (monthDocs || []).map(mapTx);
     const feedTransactions = feedDocs.map(mapTx);
 
     const trendMap = {};
@@ -98,12 +171,19 @@ export async function GET(request) {
       return item;
     });
 
-    const prevMonthSummary = trendMap[prevMonth] || {
-      month: prevMonth,
-      income: 0,
-      expense: 0,
-      balance: 0
-    };
+    let prevSummary = { income: 0, expense: 0, balance: 0 };
+    if (rangeMode === 'month') {
+      prevSummary = trendMap[prevMonth] || prevSummary;
+    } else if (rangeMode === 'custom' && Array.isArray(prevCustomAgg)) {
+      let inc = 0;
+      let exp = 0;
+      prevCustomAgg.forEach((row) => {
+        const val = Math.round(Number(row.total) || 0);
+        if (row._id === 'income') inc += val;
+        else exp += val;
+      });
+      prevSummary = { income: inc, expense: exp, balance: inc - exp };
+    }
 
     const categoryLimits = {};
     if (budgetDoc && budgetDoc.categoryLimits && typeof budgetDoc.categoryLimits === 'object') {
@@ -136,13 +216,17 @@ export async function GET(request) {
 
     return NextResponse.json({
       month,
+      rangeMode,
+      startDate,
+      endDate,
       transactions,
+      monthTransactions,
       feedTransactions,
       feedTotal,
       feedHasMore: feedTransactions.length < feedTotal,
       budgetLimit: budgetDoc ? Math.round(Number(budgetDoc.limit) || 0) : 0,
       categoryLimits,
-      prevMonthSummary,
+      prevMonthSummary: prevSummary,
       trend,
       recurring,
       goals

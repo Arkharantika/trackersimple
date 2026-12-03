@@ -6,10 +6,12 @@ import {
   QUICK_AMOUNTS,
   ROLES,
   WALLETS,
+  countDaysInclusive,
   formatCompactRupiah,
   formatDateDisplay,
   formatNumericInput,
   formatRupiah,
+  getMonthDateRange,
   getMonthFullLabel,
   getRoleMeta,
   getTodayDate,
@@ -18,6 +20,7 @@ import {
   normalizeWallet,
   parseDateParts,
   parseNumericInput,
+  shiftDateDays,
   shiftMonth
 } from '@/lib/constants';
 import EditTransactionModal from './components/EditTransactionModal';
@@ -33,9 +36,14 @@ const WALLET_STORAGE_KEY = 'paradisa_active_wallet_v2';
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'analytics' | 'budgets' | 'planning'
   const [month, setMonth] = useState(() => getTodayMonth());
+  const [rangeMode, setRangeMode] = useState('month'); // 'month' | 'custom' | 'all'
+  const [activePreset, setActivePreset] = useState('month'); // 'month' | '7d' | '30d' | 'all' | 'custom'
+  const [rangeStart, setRangeStart] = useState(() => getMonthDateRange(getTodayMonth()).startDate);
+  const [rangeEnd, setRangeEnd] = useState(() => getMonthDateRange(getTodayMonth()).endDate);
 
   // Data dari MongoDB
-  const [transactions, setTransactions] = useState([]); // khusus bulan terpilih (untuk KPI, analitik, budget)
+  const [transactions, setTransactions] = useState([]); // sesuai periode ringkasan (bulan / rentang tanggal / semua)
+  const [monthTransactions, setMonthTransactions] = useState([]); // khusus bulan terpilih (untuk budget kategori & rutin)
   const [feedTransactions, setFeedTransactions] = useState([]); // lintas bulan untuk scroll fleksibel
   const [feedTotal, setFeedTotal] = useState(0);
   const [feedHasMore, setFeedHasMore] = useState(false);
@@ -105,46 +113,73 @@ export default function HomePage() {
     }
   }, []);
 
-  const fetchDashboard = useCallback(async (targetMonth, silent = false) => {
-    if (!silent) setLoading(true);
-    try {
-      const res = await fetch(`/api/dashboard?month=${encodeURIComponent(targetMonth)}`, {
-        cache: 'no-store'
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal memuat data.');
+  const fetchDashboard = useCallback(
+    async (
+      opts = {},
+      silent = false
+    ) => {
+      const targetMonth = opts.month ?? month;
+      const targetMode = opts.rangeMode ?? rangeMode;
+      const targetStart = opts.startDate ?? rangeStart;
+      const targetEnd = opts.endDate ?? rangeEnd;
 
-      setTransactions(Array.isArray(data.transactions) ? data.transactions : []);
-      setFeedTransactions(Array.isArray(data.feedTransactions) ? data.feedTransactions : []);
-      setFeedTotal(Number(data.feedTotal || 0));
-      setFeedHasMore(Boolean(data.feedHasMore));
-      setBudgetLimit(Number(data.budgetLimit || 0));
-      setCategoryLimits(data.categoryLimits || {});
-      setPrevMonthSummary(data.prevMonthSummary || { income: 0, expense: 0, balance: 0 });
-      setTrend(Array.isArray(data.trend) ? data.trend : []);
-      setRecurring(Array.isArray(data.recurring) ? data.recurring : []);
-      setGoals(Array.isArray(data.goals) ? data.goals : []);
-      setDbError('');
-    } catch (err) {
-      setDbError(err.message || 'Gagal terhubung ke MongoDB.');
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, []);
+      const params = new URLSearchParams({
+        month: targetMonth,
+        rangeMode: targetMode
+      });
+      if (targetMode === 'custom' && targetStart && targetEnd) {
+        params.set('startDate', targetStart);
+        params.set('endDate', targetEnd);
+      }
+
+      if (!silent) setLoading(true);
+      try {
+        const res = await fetch(`/api/dashboard?${params.toString()}`, {
+          cache: 'no-store'
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal memuat data.');
+
+        setTransactions(Array.isArray(data.transactions) ? data.transactions : []);
+        setMonthTransactions(
+          Array.isArray(data.monthTransactions)
+            ? data.monthTransactions
+            : Array.isArray(data.transactions)
+              ? data.transactions
+              : []
+        );
+        setFeedTransactions(Array.isArray(data.feedTransactions) ? data.feedTransactions : []);
+        setFeedTotal(Number(data.feedTotal || 0));
+        setFeedHasMore(Boolean(data.feedHasMore));
+        setBudgetLimit(Number(data.budgetLimit || 0));
+        setCategoryLimits(data.categoryLimits || {});
+        setPrevMonthSummary(data.prevMonthSummary || { income: 0, expense: 0, balance: 0 });
+        setTrend(Array.isArray(data.trend) ? data.trend : []);
+        setRecurring(Array.isArray(data.recurring) ? data.recurring : []);
+        setGoals(Array.isArray(data.goals) ? data.goals : []);
+        setDbError('');
+      } catch (err) {
+        setDbError(err.message || 'Gagal terhubung ke MongoDB.');
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [month, rangeMode, rangeStart, rangeEnd]
+  );
 
   useEffect(() => {
-    fetchDashboard(month);
-  }, [month, fetchDashboard]);
+    fetchDashboard();
+  }, [fetchDashboard]);
 
   useEffect(() => {
     function handleVisibility() {
       if (document.visibilityState === 'visible') {
-        fetchDashboard(month, true);
+        fetchDashboard({}, true);
       }
     }
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [month, fetchDashboard]);
+  }, [fetchDashboard]);
 
   function handleSelectActiveRole(nextRole) {
     setActiveRole(nextRole);
@@ -188,8 +223,60 @@ export default function HomePage() {
   function handleMonthChange(nextMonth) {
     if (!nextMonth) return;
     setMonth(nextMonth);
+    setRangeMode('month');
+    setActivePreset('month');
+    const mr = getMonthDateRange(nextMonth);
+    setRangeStart(mr.startDate);
+    setRangeEnd(mr.endDate);
     const today = getTodayDate();
     setDate(today.slice(0, 7) === nextMonth ? today : `${nextMonth}-01`);
+  }
+
+  function handleSelectPeriodPreset(preset) {
+    setActivePreset(preset);
+    const today = getTodayDate();
+    if (preset === 'month') {
+      const mr = getMonthDateRange(month);
+      setRangeMode('month');
+      setRangeStart(mr.startDate);
+      setRangeEnd(mr.endDate);
+      return;
+    }
+    if (preset === '7d') {
+      setRangeMode('custom');
+      setRangeStart(shiftDateDays(today, -6));
+      setRangeEnd(today);
+      return;
+    }
+    if (preset === '30d') {
+      setRangeMode('custom');
+      setRangeStart(shiftDateDays(today, -29));
+      setRangeEnd(today);
+      return;
+    }
+    if (preset === 'all') {
+      setRangeMode('all');
+    }
+  }
+
+  function handleRangeStartChange(val) {
+    if (!val) return;
+    setRangeMode('custom');
+    setActivePreset('custom');
+    setRangeStart(val);
+    if (rangeEnd && val > rangeEnd) {
+      setRangeEnd(val);
+    }
+  }
+
+  function handleRangeEndChange(val) {
+    if (!val) return;
+    setRangeMode('custom');
+    setActivePreset('custom');
+    setRangeEnd(val);
+    if (rangeStart && val < rangeStart) {
+      setRangeStart(val);
+    }
   }
 
   async function handleAddTransaction(e) {
@@ -227,8 +314,8 @@ export default function HomePage() {
 
       const txMonth = date.slice(0, 7);
       resetAddForm(month);
-      await fetchDashboard(month, true);
-      if (txMonth !== month) {
+      await fetchDashboard({}, true);
+      if (rangeMode === 'month' && txMonth !== month) {
         showToast(`Tersimpan di bulan ${txMonth} (${formRole}).`);
       } else {
         showToast(`Transaksi (${formRole}) berhasil disimpan.`);
@@ -251,7 +338,7 @@ export default function HomePage() {
       throw new Error(data.error || 'Gagal memperbarui transaksi.');
     }
     setEditingTx(null);
-    await fetchDashboard(month, true);
+    await fetchDashboard({}, true);
     showToast('Transaksi berhasil diperbarui.');
   }
 
@@ -263,7 +350,7 @@ export default function HomePage() {
       showToast(data.error || 'Gagal menghapus transaksi.', true);
       throw new Error(data.error || 'Gagal menghapus transaksi.');
     }
-    await fetchDashboard(month, true);
+    await fetchDashboard({}, true);
     showToast('Transaksi berhasil dihapus.');
   }
 
@@ -288,7 +375,17 @@ export default function HomePage() {
 
     setExporting(true);
     try {
-      const res = await fetch(`/api/export?month=${encodeURIComponent(month)}`, {
+      const params = new URLSearchParams({ month, rangeMode });
+      let fileSuffix = month;
+      if (rangeMode === 'all') {
+        fileSuffix = 'semua-waktu';
+      } else if (rangeMode === 'custom' && rangeStart && rangeEnd) {
+        params.set('startDate', rangeStart);
+        params.set('endDate', rangeEnd);
+        fileSuffix = `${rangeStart}_sd_${rangeEnd}`;
+      }
+
+      const res = await fetch(`/api/export?${params.toString()}`, {
         cache: 'no-store'
       });
       if (!res.ok) {
@@ -300,7 +397,7 @@ export default function HomePage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `paradisa-tracker-${month}.xlsx`;
+      a.download = `paradisa-tracker-${fileSuffix}.xlsx`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -315,10 +412,18 @@ export default function HomePage() {
 
   /* ==================== COMPUTED METRICS ==================== */
 
+  const periodLabel = useMemo(() => {
+    if (rangeMode === 'all') return 'Semua Waktu';
+    if (rangeMode === 'custom' && rangeStart && rangeEnd) {
+      return `${formatDateDisplay(rangeStart)} – ${formatDateDisplay(rangeEnd)}`;
+    }
+    return getMonthFullLabel(month);
+  }, [rangeMode, rangeStart, rangeEnd, month]);
+
   const metrics = useMemo(() => {
     let income = 0;
     let expense = 0;
-    const byCat = {};
+    const byCatMonth = {};
     const byRole = {};
     ROLES.forEach((r) => {
       byRole[r.id] = { ...r, income: 0, expense: 0, count: 0 };
@@ -333,24 +438,46 @@ export default function HomePage() {
       } else {
         expense += tx.amount;
         byRole[rKey].expense += tx.amount;
-        byCat[tx.category] = (byCat[tx.category] || 0) + tx.amount;
       }
     });
 
+    monthTransactions.forEach((tx) => {
+      if (tx.type === 'expense') {
+        byCatMonth[tx.category] = (byCatMonth[tx.category] || 0) + tx.amount;
+      }
+    });
+
+    const todayStr = getTodayDate();
     const [y, m] = month.split('-').map(Number);
     const daysInMonth = new Date(y, m, 0).getDate();
-    const isCurrentMonth = month === getTodayMonth();
-    const elapsedDays = isCurrentMonth ? Math.max(1, new Date().getDate()) : daysInMonth;
-    const remainingDays = isCurrentMonth ? Math.max(1, daysInMonth - elapsedDays + 1) : 0;
+    const isCurrentMonth = rangeMode === 'month' && month === getTodayMonth();
 
-    const avgDailyExpense = Math.round(expense / elapsedDays);
+    let elapsedDays = daysInMonth;
+    let totalRangeDays = daysInMonth;
+    let remainingDays = 0;
+
+    if (rangeMode === 'month') {
+      elapsedDays = isCurrentMonth ? Math.max(1, new Date().getDate()) : daysInMonth;
+      remainingDays = isCurrentMonth ? Math.max(1, daysInMonth - elapsedDays + 1) : 0;
+    } else if (rangeMode === 'custom' && rangeStart && rangeEnd) {
+      totalRangeDays = countDaysInclusive(rangeStart, rangeEnd);
+      const effectiveEnd = rangeEnd > todayStr && rangeStart <= todayStr ? todayStr : rangeEnd;
+      elapsedDays = countDaysInclusive(rangeStart, effectiveEnd);
+      remainingDays = rangeEnd >= todayStr ? countDaysInclusive(todayStr, rangeEnd) : 0;
+    } else if (rangeMode === 'all') {
+      const dates = transactions.map((t) => t.date).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+      elapsedDays = dates.length >= 2 ? countDaysInclusive(dates[0], dates[dates.length - 1]) : 1;
+      totalRangeDays = elapsedDays;
+    }
+
+    const avgDailyExpense = Math.round(expense / Math.max(1, elapsedDays));
     const projectedExpense = isCurrentMonth ? avgDailyExpense * daysInMonth : expense;
 
     const overBudgetCats = Object.entries(categoryLimits)
-      .filter(([cat, lim]) => lim > 0 && (byCat[cat] || 0) > lim)
+      .filter(([cat, lim]) => lim > 0 && (byCatMonth[cat] || 0) > lim)
       .map(([cat]) => cat);
 
-    const loggedRecSet = new Set(transactions.map((t) => t.recurringId).filter(Boolean));
+    const loggedRecSet = new Set(monthTransactions.map((t) => t.recurringId).filter(Boolean));
     const pendingRecurringCount = recurring.filter((r) => !loggedRecSet.has(r.id)).length;
 
     return {
@@ -360,12 +487,14 @@ export default function HomePage() {
       roleSummary: Object.values(byRole),
       avgDailyExpense,
       projectedExpense,
+      elapsedDays,
+      totalRangeDays,
       isCurrentMonth,
       remainingDays,
       overBudgetCats,
       pendingRecurringCount
     };
-  }, [transactions, month, categoryLimits, recurring]);
+  }, [transactions, monthTransactions, month, rangeMode, rangeStart, rangeEnd, categoryLimits, recurring]);
 
   const loadMoreFeed = useCallback(async () => {
     if (loadingMore || !feedHasMore || historyScope !== 'all') return;
@@ -610,10 +739,74 @@ export default function HomePage() {
               </div>
             )}
 
+            {/* Filter Periode & Rentang Tanggal untuk Ringkasan */}
+            <section className="card period-card" aria-label="Filter periode ringkasan">
+              <div className="period-row">
+                <div className="period-presets" role="group" aria-label="Preset periode">
+                  <button
+                    type="button"
+                    className={`period-chip ${activePreset === 'month' ? 'active' : ''}`}
+                    onClick={() => handleSelectPeriodPreset('month')}
+                  >
+                    {getMonthFullLabel(month)}
+                  </button>
+                  <button
+                    type="button"
+                    className={`period-chip ${activePreset === '7d' ? 'active' : ''}`}
+                    onClick={() => handleSelectPeriodPreset('7d')}
+                  >
+                    7 Hari
+                  </button>
+                  <button
+                    type="button"
+                    className={`period-chip ${activePreset === '30d' ? 'active' : ''}`}
+                    onClick={() => handleSelectPeriodPreset('30d')}
+                  >
+                    30 Hari
+                  </button>
+                  <button
+                    type="button"
+                    className={`period-chip ${activePreset === 'all' ? 'active' : ''}`}
+                    onClick={() => handleSelectPeriodPreset('all')}
+                  >
+                    Semua Waktu
+                  </button>
+                </div>
+
+                <div className="period-dates">
+                  <label className="period-date-field">
+                    <span>Dari</span>
+                    <input
+                      type="date"
+                      value={rangeMode === 'all' ? '' : rangeStart}
+                      onChange={(e) => handleRangeStartChange(e.target.value)}
+                      aria-label="Dari tanggal"
+                    />
+                  </label>
+                  <span className="muted small-text">s/d</span>
+                  <label className="period-date-field">
+                    <span>Sampai</span>
+                    <input
+                      type="date"
+                      value={rangeMode === 'all' ? '' : rangeEnd}
+                      onChange={(e) => handleRangeEndChange(e.target.value)}
+                      aria-label="Sampai tanggal"
+                    />
+                  </label>
+                </div>
+              </div>
+            </section>
+
             {/* 4 Kartu KPI */}
             <section className="kpi-grid" aria-label="Ringkasan keuangan">
               <article className="card summary-card">
-                <span className="card-label">Saldo Bulan Ini</span>
+                <span className="card-label">
+                  {rangeMode === 'month'
+                    ? 'Saldo Bulan Ini'
+                    : rangeMode === 'all'
+                      ? 'Total Saldo Keseluruhan'
+                      : 'Saldo Periode'}
+                </span>
                 <strong
                   className={`summary-value ${
                     metrics.balance < 0 ? 'text-expense' : metrics.balance > 0 ? 'text-income' : ''
@@ -623,7 +816,7 @@ export default function HomePage() {
                 </strong>
                 <div className="kpi-foot">
                   <span className="muted small-text">{transactions.length} transaksi</span>
-                  {renderDelta(metrics.balance, prevMonthSummary.balance, false)}
+                  {rangeMode !== 'all' && renderDelta(metrics.balance, prevMonthSummary.balance, false)}
                 </div>
               </article>
 
@@ -631,8 +824,12 @@ export default function HomePage() {
                 <span className="card-label">Total Pemasukan</span>
                 <strong className="summary-value text-income">{formatRupiah(metrics.income)}</strong>
                 <div className="kpi-foot">
-                  <span className="muted small-text">Bulan lalu: {formatCompactRupiah(prevMonthSummary.income)}</span>
-                  {renderDelta(metrics.income, prevMonthSummary.income, false)}
+                  <span className="muted small-text">
+                    {rangeMode === 'all'
+                      ? 'Akumulasi semua waktu'
+                      : `${rangeMode === 'month' ? 'Bulan lalu' : 'Periode lalu'}: ${formatCompactRupiah(prevMonthSummary.income)}`}
+                  </span>
+                  {rangeMode !== 'all' && renderDelta(metrics.income, prevMonthSummary.income, false)}
                 </div>
               </article>
 
@@ -640,8 +837,12 @@ export default function HomePage() {
                 <span className="card-label">Total Pengeluaran</span>
                 <strong className="summary-value text-expense">{formatRupiah(metrics.expense)}</strong>
                 <div className="kpi-foot">
-                  <span className="muted small-text">Bulan lalu: {formatCompactRupiah(prevMonthSummary.expense)}</span>
-                  {renderDelta(metrics.expense, prevMonthSummary.expense, true)}
+                  <span className="muted small-text">
+                    {rangeMode === 'all'
+                      ? 'Akumulasi semua waktu'
+                      : `${rangeMode === 'month' ? 'Bulan lalu' : 'Periode lalu'}: ${formatCompactRupiah(prevMonthSummary.expense)}`}
+                  </span>
+                  {rangeMode !== 'all' && renderDelta(metrics.expense, prevMonthSummary.expense, true)}
                 </div>
               </article>
 
@@ -651,7 +852,7 @@ export default function HomePage() {
                 <span className="muted small-text">
                   {metrics.isCurrentMonth
                     ? `Estimasi akhir bln: ${formatCompactRupiah(metrics.projectedExpense)}`
-                    : `Total ${month}`}
+                    : `Rentang ${metrics.elapsedDays} hari (${periodLabel})`}
                 </span>
               </article>
             </section>
@@ -910,7 +1111,7 @@ export default function HomePage() {
                       <span className="muted small-text">
                         {historyScope === 'all'
                           ? `Semua bulan (${filteredTransactions.length} dari ${feedTotal || feedTransactions.length} transaksi) • scroll ke bawah`
-                          : `${getMonthFullLabel(month)} (${filteredTransactions.length} dari ${transactions.length} transaksi)`}
+                          : `${periodLabel} (${filteredTransactions.length} dari ${transactions.length} transaksi)`}
                       </span>
                     </div>
                     <div className="history-actions">
@@ -927,13 +1128,13 @@ export default function HomePage() {
                           className={`scope-btn ${historyScope === 'month' ? 'active' : ''}`}
                           onClick={() => setHistoryScope('month')}
                         >
-                          Bulan Dipilih
+                          Sesuai Periode
                         </button>
                       </div>
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => fetchDashboard(month)}
+                        onClick={() => fetchDashboard()}
                         disabled={loading}
                       >
                         Refresh
@@ -1126,18 +1327,26 @@ export default function HomePage() {
 
         {/* ==================== TAB 2: ANALITIK & GRAFIK ==================== */}
         {activeTab === 'analytics' && (
-          <ChartsView month={month} transactions={transactions} trend={trend} />
+          <ChartsView
+            month={month}
+            rangeMode={rangeMode}
+            startDate={rangeStart}
+            endDate={rangeEnd}
+            periodLabel={periodLabel}
+            transactions={transactions}
+            trend={trend}
+          />
         )}
 
         {/* ==================== TAB 3: BUDGET KATEGORI ==================== */}
         {activeTab === 'budgets' && (
           <CategoryBudgetView
             month={month}
-            transactions={transactions}
+            transactions={monthTransactions}
             budgetLimit={budgetLimit}
             categoryLimits={categoryLimits}
             activeRole={activeRole}
-            onSaved={() => fetchDashboard(month, true)}
+            onSaved={() => fetchDashboard({}, true)}
             showToast={showToast}
           />
         )}
@@ -1146,11 +1355,11 @@ export default function HomePage() {
         {activeTab === 'planning' && (
           <RecurringAndGoalsView
             month={month}
-            transactions={transactions}
+            transactions={monthTransactions}
             recurring={recurring}
             goals={goals}
             activeRole={activeRole}
-            onChanged={() => fetchDashboard(month, true)}
+            onChanged={() => fetchDashboard({}, true)}
             showToast={showToast}
           />
         )}
