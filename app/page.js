@@ -19,6 +19,8 @@ import {
   shiftMonth
 } from '@/lib/constants';
 import EditTransactionModal from './components/EditTransactionModal';
+import ConfirmModal from './components/ConfirmModal';
+import BudgetTargetModal from './components/BudgetTargetModal';
 import ChartsView from './components/ChartsView';
 import CategoryBudgetView from './components/CategoryBudgetView';
 import RecurringAndGoalsView from './components/RecurringAndGoalsView';
@@ -55,13 +57,10 @@ export default function HomePage() {
   const [date, setDate] = useState(() => getTodayDate());
   const [note, setNote] = useState('');
 
-  // Modal Edit Transaksi
+  // Modal Edit, Hapus, & Target Budget
   const [editingTx, setEditingTx] = useState(null);
-
-  // Form target budget bulanan
-  const [showBudgetForm, setShowBudgetForm] = useState(false);
-  const [budgetInput, setBudgetInput] = useState('');
-  const [savingBudget, setSavingBudget] = useState(false);
+  const [deletingTx, setDeletingTx] = useState(null);
+  const [showBudgetModal, setShowBudgetModal] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   // Filter riwayat transaksi
@@ -244,43 +243,28 @@ export default function HomePage() {
     showToast('Transaksi berhasil diperbarui.');
   }
 
-  async function handleDelete(tx) {
-    const label = tx.note ? `${tx.category} — ${tx.note}` : tx.category;
-    if (!window.confirm(`Hapus transaksi "${label}" (${formatRupiah(tx.amount)})?`)) return;
-
-    try {
-      const res = await fetch(`/api/transactions/${tx.id}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menghapus transaksi.');
-      await fetchDashboard(month, true);
-      showToast('Transaksi dihapus.');
-    } catch (err) {
-      showToast(err.message || 'Gagal menghapus transaksi.', true);
+  async function confirmDeleteTx() {
+    if (!deletingTx) return;
+    const res = await fetch(`/api/transactions/${deletingTx.id}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(data.error || 'Gagal menghapus transaksi.', true);
+      throw new Error(data.error || 'Gagal menghapus transaksi.');
     }
+    await fetchDashboard(month, true);
+    showToast('Transaksi berhasil dihapus.');
   }
 
-  async function handleSaveBudget(e) {
-    e.preventDefault();
-    if (savingBudget) return;
-
-    const limit = parseNumericInput(budgetInput);
-    setSavingBudget(true);
-    try {
-      const res = await fetch('/api/budget', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ month, limit, updatedBy: activeRole })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan target budget.');
-      setBudgetLimit(limit);
-      setShowBudgetForm(false);
-      showToast(limit > 0 ? 'Target bulanan disimpan.' : 'Target bulanan dihapus.');
-    } catch (err) {
-      showToast(err.message || 'Gagal menyimpan target.', true);
-    } finally {
-      setSavingBudget(false);
-    }
+  async function handleSaveBudgetLimit(limit) {
+    const res = await fetch('/api/budget', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ month, limit, updatedBy: activeRole })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal menyimpan target budget.');
+    setBudgetLimit(limit);
+    showToast(limit > 0 ? 'Target bulanan disimpan.' : 'Target bulanan dihapus.');
   }
 
   async function handleExportExcel() {
@@ -610,43 +594,11 @@ export default function HomePage() {
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setBudgetInput(budgetLimit > 0 ? formatNumericInput(budgetLimit) : '');
-                    setShowBudgetForm(true);
-                  }}
+                  onClick={() => setShowBudgetModal(true)}
                 >
                   Atur Target
                 </button>
               </div>
-
-              {showBudgetForm && (
-                <form className="budget-form" onSubmit={handleSaveBudget}>
-                  <div className="input-prefix">
-                    <span>Rp</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={budgetInput}
-                      onChange={(e) => setBudgetInput(formatNumericInput(e.target.value))}
-                      placeholder="Contoh: 5.000.000"
-                      aria-label="Nominal target bulanan"
-                      autoFocus
-                    />
-                  </div>
-                  <div className="budget-form-actions">
-                    <button type="submit" className="btn btn-primary btn-sm" disabled={savingBudget}>
-                      {savingBudget ? 'Menyimpan...' : 'Simpan'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      onClick={() => setShowBudgetForm(false)}
-                    >
-                      Batal
-                    </button>
-                  </div>
-                </form>
-              )}
 
               {budgetLimit > 0 && (
                 <div className="progress-wrap">
@@ -1007,7 +959,7 @@ export default function HomePage() {
                               <button
                                 type="button"
                                 className="tx-action-btn delete"
-                                onClick={() => handleDelete(tx)}
+                                onClick={() => setDeletingTx(tx)}
                               >
                                 Hapus
                               </button>
@@ -1064,9 +1016,63 @@ export default function HomePage() {
         />
       )}
 
+      {/* Modal Konfirmasi Hapus Transaksi */}
+      {deletingTx && (
+        <ConfirmModal
+          title="Hapus Transaksi?"
+          description="Transaksi yang dihapus akan langsung hilang dari database bersama dan tidak bisa dikembalikan."
+          details={[
+            { label: 'Role', value: deletingTx.role },
+            { label: 'Kategori', value: deletingTx.category },
+            { label: 'Catatan', value: deletingTx.note || '-' },
+            { label: 'Tanggal & Dompet', value: `${formatDateDisplay(deletingTx.date)} • ${deletingTx.wallet}` },
+            {
+              label: 'Nominal',
+              value: `${deletingTx.type === 'income' ? '+' : '-'} ${formatRupiah(deletingTx.amount)}`,
+              className: deletingTx.type === 'income' ? 'text-income' : 'text-expense'
+            }
+          ]}
+          confirmLabel="Ya, Hapus"
+          onConfirm={confirmDeleteTx}
+          onClose={() => setDeletingTx(null)}
+        />
+      )}
+
+      {/* Modal Target Budget Bulanan */}
+      {showBudgetModal && (
+        <BudgetTargetModal
+          month={month}
+          currentLimit={budgetLimit}
+          onSave={handleSaveBudgetLimit}
+          onClose={() => setShowBudgetModal(false)}
+        />
+      )}
+
+      {/* Toast Notifikasi Modern */}
       {toast && (
-        <div className={`toast ${toast.isError ? 'error' : ''}`} role="status" aria-live="polite">
-          {toast.message}
+        <div className={`toast ${toast.isError ? 'error' : 'success'}`} role="status" aria-live="polite">
+          <span className="toast-icon" aria-hidden="true">
+            {toast.isError ? (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            )}
+          </span>
+          <span className="toast-msg">{toast.message}</span>
+          <button
+            type="button"
+            className="toast-close"
+            aria-label="Tutup notifikasi"
+            onClick={() => setToast(null)}
+          >
+            &times;
+          </button>
         </div>
       )}
     </>

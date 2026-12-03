@@ -80,14 +80,20 @@ export default function EditTransactionModal({ transaction, onClose, onSave }) {
       }}
     >
       <div className="modal-card">
-        <div className="card-header">
-          <div>
+        <div className="confirm-head">
+          <div className="modal-icon-circle primary">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+            </svg>
+          </div>
+          <div className="confirm-copy">
             <h2 id="edit-modal-title">Edit Transaksi</h2>
-            <p className="muted small-text">Ubah nominal, role, dompet, kategori, atau catatan.</p>
+            <p className="muted small-text">Perbarui nominal, role, dompet, kategori, atau catatan.</p>
           </div>
           <button
             type="button"
-            className="icon-btn"
+            className="icon-btn modal-close-btn"
             aria-label="Tutup modal edit"
             onClick={onClose}
             disabled={saving}
@@ -96,7 +102,7 @@ export default function EditTransactionModal({ transaction, onClose, onSave }) {
           </button>
         </div>
 
-        <form className="stack-sm" onSubmit={handleSubmit}>
+        <form className="stack-sm modal-body-form" onSubmit={handleSubmit}>
           <div className="type-toggle" role="group" aria-label="Tipe transaksi">
             <button
               type="button"
@@ -210,7 +216,7 @@ export default function EditTransactionModal({ transaction, onClose, onSave }) {
 
           {error && <p className="inline-error">{error}</p>}
 
-          <div className="modal-actions">
+          <div className="modal-footer">
             <button type="button" className="btn btn-secondary" onClick={onClose} disabled={saving}>
               Batal
             </button>
