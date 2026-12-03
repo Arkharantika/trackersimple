@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import { getDb } from '@/lib/mongodb';
+import { normalizeRole, normalizeWallet } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,8 +17,10 @@ export async function PATCH(request, { params }) {
     const amount = Math.round(Number(body.amount) || 0);
     const category = String(body.category || '').trim() || 'Lainnya';
     const date = String(body.date || '').trim();
-    const note = String(body.note || '').trim().slice(0, 120);
-    const createdBy = String(body.createdBy || '').trim().slice(0, 30);
+    const note = String(body.note || '').trim().slice(0, 140);
+    const role = normalizeRole(body.role || body.createdBy, 'Suami');
+    const wallet = normalizeWallet(body.wallet);
+    const createdBy = String(body.createdBy || role).trim().slice(0, 30) || role;
 
     if (amount <= 0 || !Number.isFinite(amount)) {
       return NextResponse.json({ error: 'Nominal harus lebih dari 0.' }, { status: 400 });
@@ -33,11 +36,11 @@ export async function PATCH(request, { params }) {
       category,
       amount,
       note,
+      role,
+      wallet,
+      createdBy,
       updatedAt: new Date().toISOString()
     };
-    if (createdBy) {
-      updateFields.createdBy = createdBy;
-    }
 
     const db = await getDb();
     const result = await db

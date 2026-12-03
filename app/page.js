@@ -1,96 +1,62 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CATEGORIES,
+  QUICK_AMOUNTS,
+  ROLES,
+  WALLETS,
+  formatCompactRupiah,
+  formatDateDisplay,
+  formatNumericInput,
+  formatRupiah,
+  getRoleMeta,
+  getTodayDate,
+  getTodayMonth,
+  normalizeRole,
+  normalizeWallet,
+  parseNumericInput,
+  shiftMonth
+} from '@/lib/constants';
+import EditTransactionModal from './components/EditTransactionModal';
+import ChartsView from './components/ChartsView';
+import CategoryBudgetView from './components/CategoryBudgetView';
+import RecurringAndGoalsView from './components/RecurringAndGoalsView';
 
-const CATEGORIES = {
-  expense: [
-    'Makanan & Minuman',
-    'Belanja Bulanan',
-    'Transportasi',
-    'Tagihan & Utilitas',
-    'Anak & Keluarga',
-    'Kesehatan',
-    'Hiburan',
-    'Lainnya'
-  ],
-  income: ['Gaji', 'Bonus', 'Freelance', 'Investasi', 'Hadiah', 'Lainnya']
-};
-
-const CAT_COLORS = [
-  '#4f46e5',
-  '#0ea5e9',
-  '#10b981',
-  '#f59e0b',
-  '#ef4444',
-  '#8b5cf6',
-  '#ec4899',
-  '#64748b'
-];
-
-const WHO_STORAGE_KEY = 'paradisa_who_name_v1';
-
-function getTodayDate() {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-function getTodayMonth() {
-  return getTodayDate().slice(0, 7);
-}
-
-function shiftMonth(monthStr, delta) {
-  const [y, m] = monthStr.split('-').map(Number);
-  const d = new Date(y, m - 1 + delta, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
-
-function formatRupiah(amount) {
-  const num = Math.round(Number(amount) || 0);
-  const sign = num < 0 ? '-' : '';
-  return `${sign}Rp ${Math.abs(num).toLocaleString('id-ID')}`;
-}
-
-function formatNumericInput(raw) {
-  const digits = String(raw || '').replace(/\D/g, '');
-  return digits ? Number(digits).toLocaleString('id-ID') : '';
-}
-
-function parseNumericInput(raw) {
-  const digits = String(raw || '').replace(/\D/g, '');
-  return digits ? Number(digits) : 0;
-}
-
-function formatDateDisplay(dateStr) {
-  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return dateStr || '-';
-  const [y, m, d] = dateStr.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric'
-  });
-}
+const ROLE_STORAGE_KEY = 'paradisa_active_role_v2';
+const WALLET_STORAGE_KEY = 'paradisa_active_wallet_v2';
 
 export default function HomePage() {
+  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'analytics' | 'budgets' | 'planning'
   const [month, setMonth] = useState(() => getTodayMonth());
+
+  // Data dari MongoDB
   const [transactions, setTransactions] = useState([]);
   const [budgetLimit, setBudgetLimit] = useState(0);
+  const [categoryLimits, setCategoryLimits] = useState({});
+  const [prevMonthSummary, setPrevMonthSummary] = useState({ income: 0, expense: 0, balance: 0 });
+  const [trend, setTrend] = useState([]);
+  const [recurring, setRecurring] = useState([]);
+  const [goals, setGoals] = useState([]);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [dbError, setDbError] = useState('');
 
-  // Nama penginput opsional (tersimpan di masing-masing HP/browser, tanpa login)
-  const [who, setWho] = useState('');
+  // Role aktif perangkat (Suami / Istri / Anak)
+  const [activeRole, setActiveRole] = useState('Suami');
 
-  // Form transaksi
-  const [editingId, setEditingId] = useState(null);
+  // Form tambah transaksi
   const [formType, setFormType] = useState('expense');
+  const [formRole, setFormRole] = useState('Suami');
+  const [wallet, setWallet] = useState(WALLETS[0]);
   const [amountInput, setAmountInput] = useState('');
   const [category, setCategory] = useState(CATEGORIES.expense[0]);
   const [date, setDate] = useState(() => getTodayDate());
   const [note, setNote] = useState('');
+
+  // Modal Edit Transaksi
+  const [editingTx, setEditingTx] = useState(null);
 
   // Form target budget bulanan
   const [showBudgetForm, setShowBudgetForm] = useState(false);
@@ -98,14 +64,15 @@ export default function HomePage() {
   const [savingBudget, setSavingBudget] = useState(false);
   const [exporting, setExporting] = useState(false);
 
-  // Filter & pencarian
+  // Filter riwayat transaksi
   const [filterType, setFilterType] = useState('all');
+  const [filterRole, setFilterRole] = useState('all');
+  const [filterWallet, setFilterWallet] = useState('all');
   const [filterSearch, setFilterSearch] = useState('');
 
   // Toast
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
-  const formRef = useRef(null);
 
   const showToast = useCallback((message, isError = false) => {
     setToast({ message, isError });
@@ -115,25 +82,37 @@ export default function HomePage() {
 
   useEffect(() => {
     try {
-      const savedWho = localStorage.getItem(WHO_STORAGE_KEY);
-      if (savedWho) setWho(savedWho);
+      const savedRole = localStorage.getItem(ROLE_STORAGE_KEY);
+      if (savedRole) {
+        const clean = normalizeRole(savedRole, 'Suami');
+        setActiveRole(clean);
+        setFormRole(clean);
+      }
+      const savedWallet = localStorage.getItem(WALLET_STORAGE_KEY);
+      if (savedWallet) {
+        setWallet(normalizeWallet(savedWallet));
+      }
     } catch {
-      // ignore storage errors
+      // ignore storage error
     }
   }, []);
 
-  const fetchMonthData = useCallback(async (targetMonth, silent = false) => {
+  const fetchDashboard = useCallback(async (targetMonth, silent = false) => {
     if (!silent) setLoading(true);
     try {
-      const res = await fetch(`/api/transactions?month=${encodeURIComponent(targetMonth)}`, {
+      const res = await fetch(`/api/dashboard?month=${encodeURIComponent(targetMonth)}`, {
         cache: 'no-store'
       });
       const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Gagal memuat data.');
-      }
+      if (!res.ok) throw new Error(data.error || 'Gagal memuat data.');
+
       setTransactions(Array.isArray(data.transactions) ? data.transactions : []);
       setBudgetLimit(Number(data.budgetLimit || 0));
+      setCategoryLimits(data.categoryLimits || {});
+      setPrevMonthSummary(data.prevMonthSummary || { income: 0, expense: 0, balance: 0 });
+      setTrend(Array.isArray(data.trend) ? data.trend : []);
+      setRecurring(Array.isArray(data.recurring) ? data.recurring : []);
+      setGoals(Array.isArray(data.goals) ? data.goals : []);
       setDbError('');
     } catch (err) {
       setDbError(err.message || 'Gagal terhubung ke MongoDB.');
@@ -143,24 +122,33 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    fetchMonthData(month);
-  }, [month, fetchMonthData]);
+    fetchDashboard(month);
+  }, [month, fetchDashboard]);
 
-  // Otomatis refresh saat kembali ke tab/HP agar data suami & istri selalu update
   useEffect(() => {
     function handleVisibility() {
       if (document.visibilityState === 'visible') {
-        fetchMonthData(month, true);
+        fetchDashboard(month, true);
       }
     }
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [month, fetchMonthData]);
+  }, [month, fetchDashboard]);
 
-  function handleWhoChange(val) {
-    setWho(val);
+  function handleSelectActiveRole(nextRole) {
+    setActiveRole(nextRole);
+    setFormRole(nextRole);
     try {
-      localStorage.setItem(WHO_STORAGE_KEY, val.trim());
+      localStorage.setItem(ROLE_STORAGE_KEY, nextRole);
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleWalletChange(nextWallet) {
+    setWallet(nextWallet);
+    try {
+      localStorage.setItem(WALLET_STORAGE_KEY, nextWallet);
     } catch {
       // ignore
     }
@@ -174,10 +162,12 @@ export default function HomePage() {
     }
   }
 
-  function resetForm(targetMonth = month) {
-    setEditingId(null);
-    setFormType('expense');
-    setCategory(CATEGORIES.expense[0]);
+  function handleQuickAmount(addVal) {
+    const current = parseNumericInput(amountInput);
+    setAmountInput(formatNumericInput(current + addVal));
+  }
+
+  function resetAddForm(targetMonth = month) {
     setAmountInput('');
     setNote('');
     const today = getTodayDate();
@@ -187,13 +177,11 @@ export default function HomePage() {
   function handleMonthChange(nextMonth) {
     if (!nextMonth) return;
     setMonth(nextMonth);
-    if (!editingId) {
-      const today = getTodayDate();
-      setDate(today.slice(0, 7) === nextMonth ? today : `${nextMonth}-01`);
-    }
+    const today = getTodayDate();
+    setDate(today.slice(0, 7) === nextMonth ? today : `${nextMonth}-01`);
   }
 
-  async function handleSubmitTx(e) {
+  async function handleAddTransaction(e) {
     e.preventDefault();
     if (saving) return;
 
@@ -208,13 +196,9 @@ export default function HomePage() {
     }
 
     setSaving(true);
-    const isEdit = Boolean(editingId);
-    const url = isEdit ? `/api/transactions/${editingId}` : '/api/transactions';
-    const method = isEdit ? 'PATCH' : 'POST';
-
     try {
-      const res = await fetch(url, {
-        method,
+      const res = await fetch('/api/transactions', {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: formType,
@@ -222,19 +206,21 @@ export default function HomePage() {
           category,
           date,
           note: note.trim(),
-          createdBy: who.trim()
+          role: formRole,
+          createdBy: formRole,
+          wallet
         })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan transaksi.');
 
       const txMonth = date.slice(0, 7);
-      resetForm(month);
-      await fetchMonthData(month, true);
+      resetAddForm(month);
+      await fetchDashboard(month, true);
       if (txMonth !== month) {
-        showToast(`Tersimpan di bulan ${txMonth}.`);
+        showToast(`Tersimpan di bulan ${txMonth} (${formRole}).`);
       } else {
-        showToast(isEdit ? 'Transaksi diperbarui.' : 'Transaksi disimpan ke MongoDB.');
+        showToast(`Transaksi (${formRole}) berhasil disimpan.`);
       }
     } catch (err) {
       showToast(err.message || 'Gagal menyimpan transaksi.', true);
@@ -243,15 +229,19 @@ export default function HomePage() {
     }
   }
 
-  function handleStartEdit(tx) {
-    setEditingId(tx.id);
-    setFormType(tx.type);
-    const list = CATEGORIES[tx.type] || CATEGORIES.expense;
-    setCategory(list.includes(tx.category) ? tx.category : list[0]);
-    setAmountInput(formatNumericInput(tx.amount));
-    setDate(tx.date);
-    setNote(tx.note || '');
-    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  async function handleSaveEdit(id, payload) {
+    const res = await fetch(`/api/transactions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Gagal memperbarui transaksi.');
+    }
+    setEditingTx(null);
+    await fetchDashboard(month, true);
+    showToast('Transaksi berhasil diperbarui.');
   }
 
   async function handleDelete(tx) {
@@ -262,8 +252,7 @@ export default function HomePage() {
       const res = await fetch(`/api/transactions/${tx.id}`, { method: 'DELETE' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus transaksi.');
-      if (editingId === tx.id) resetForm(month);
-      await fetchMonthData(month, true);
+      await fetchDashboard(month, true);
       showToast('Transaksi dihapus.');
     } catch (err) {
       showToast(err.message || 'Gagal menghapus transaksi.', true);
@@ -280,7 +269,7 @@ export default function HomePage() {
       const res = await fetch('/api/budget', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ month, limit, updatedBy: who.trim() })
+        body: JSON.stringify({ month, limit, updatedBy: activeRole })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan target budget.');
@@ -296,7 +285,7 @@ export default function HomePage() {
 
   async function handleExportExcel() {
     if (exporting) return;
-    if (!transactions.length) {
+    if (!transactions.length && !goals.length) {
       showToast('Belum ada data untuk di-export.', true);
       return;
     }
@@ -320,7 +309,7 @@ export default function HomePage() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast('File Excel (.xlsx) berhasil diunduh.');
+      showToast('Laporan Excel (4 sheet) berhasil diunduh.');
     } catch (err) {
       showToast(err.message || 'Gagal export Excel.', true);
     } finally {
@@ -328,40 +317,94 @@ export default function HomePage() {
     }
   }
 
-  const { income, expense, balance, categoryBreakdown } = useMemo(() => {
-    let inc = 0;
-    let exp = 0;
+  /* ==================== COMPUTED METRICS ==================== */
+
+  const metrics = useMemo(() => {
+    let income = 0;
+    let expense = 0;
     const byCat = {};
+    const byRole = {};
+    ROLES.forEach((r) => {
+      byRole[r.id] = { ...r, income: 0, expense: 0, count: 0 };
+    });
+
     transactions.forEach((tx) => {
+      const rKey = byRole[tx.role] ? tx.role : 'Suami';
+      byRole[rKey].count += 1;
       if (tx.type === 'income') {
-        inc += tx.amount;
+        income += tx.amount;
+        byRole[rKey].income += tx.amount;
       } else {
-        exp += tx.amount;
+        expense += tx.amount;
+        byRole[rKey].expense += tx.amount;
         byCat[tx.category] = (byCat[tx.category] || 0) + tx.amount;
       }
     });
-    const breakdown = Object.entries(byCat)
-      .map(([name, total]) => ({ name, total }))
-      .sort((a, b) => b.total - a.total);
-    return { income: inc, expense: exp, balance: inc - exp, categoryBreakdown: breakdown };
-  }, [transactions]);
+
+    const [y, m] = month.split('-').map(Number);
+    const daysInMonth = new Date(y, m, 0).getDate();
+    const isCurrentMonth = month === getTodayMonth();
+    const elapsedDays = isCurrentMonth ? Math.max(1, new Date().getDate()) : daysInMonth;
+    const remainingDays = isCurrentMonth ? Math.max(1, daysInMonth - elapsedDays + 1) : 0;
+
+    const avgDailyExpense = Math.round(expense / elapsedDays);
+    const projectedExpense = isCurrentMonth ? avgDailyExpense * daysInMonth : expense;
+
+    const overBudgetCats = Object.entries(categoryLimits)
+      .filter(([cat, lim]) => lim > 0 && (byCat[cat] || 0) > lim)
+      .map(([cat]) => cat);
+
+    const loggedRecSet = new Set(transactions.map((t) => t.recurringId).filter(Boolean));
+    const pendingRecurringCount = recurring.filter((r) => !loggedRecSet.has(r.id)).length;
+
+    return {
+      income,
+      expense,
+      balance: income - expense,
+      roleSummary: Object.values(byRole),
+      avgDailyExpense,
+      projectedExpense,
+      isCurrentMonth,
+      remainingDays,
+      overBudgetCats,
+      pendingRecurringCount
+    };
+  }, [transactions, month, categoryLimits, recurring]);
 
   const filteredTransactions = useMemo(() => {
     const kw = filterSearch.trim().toLowerCase();
     return transactions.filter((tx) => {
       if (filterType !== 'all' && tx.type !== filterType) return false;
+      if (filterRole !== 'all' && tx.role !== filterRole) return false;
+      if (filterWallet !== 'all' && tx.wallet !== filterWallet) return false;
       if (kw) {
-        const hay = `${tx.category} ${tx.note || ''} ${tx.date} ${tx.createdBy || ''}`.toLowerCase();
+        const hay = `${tx.category} ${tx.note || ''} ${tx.date} ${tx.role} ${tx.wallet}`.toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
     });
-  }, [transactions, filterType, filterSearch]);
+  }, [transactions, filterType, filterRole, filterWallet, filterSearch]);
 
-  const budgetPct = budgetLimit > 0 ? Math.round((expense / budgetLimit) * 100) : 0;
-  const budgetRemaining = budgetLimit - expense;
-  const budgetBarClass =
-    budgetPct >= 100 ? 'progress-bar danger' : budgetPct >= 75 ? 'progress-bar warning' : 'progress-bar';
+  const budgetPct = budgetLimit > 0 ? Math.round((metrics.expense / budgetLimit) * 100) : 0;
+  const budgetRemaining = budgetLimit - metrics.expense;
+  const safeDailyBudget =
+    metrics.isCurrentMonth && budgetLimit > 0 && budgetRemaining > 0
+      ? Math.floor(budgetRemaining / metrics.remainingDays)
+      : 0;
+
+  function renderDelta(current, previous, invertColor = false) {
+    if (!previous) return null;
+    const diff = current - previous;
+    if (diff === 0) return <span className="delta-pill">Sama dgn bln lalu</span>;
+    const pct = Math.round((Math.abs(diff) / Math.abs(previous)) * 100);
+    const isUp = diff > 0;
+    const isGood = invertColor ? !isUp : isUp;
+    return (
+      <span className={`delta-pill ${isGood ? 'good' : 'bad'}`}>
+        {isUp ? '▲' : '▼'} {pct}% vs bln lalu
+      </span>
+    );
+  }
 
   return (
     <>
@@ -373,6 +416,7 @@ export default function HomePage() {
         </div>
       )}
 
+      {/* Header */}
       <header className="topbar">
         <div className="container topbar-inner">
           <div className="brand-inline">
@@ -382,21 +426,31 @@ export default function HomePage() {
                 <h1 className="app-title">Paradisa Tracker</h1>
                 {!dbError && !loading && <span className="db-pill">MongoDB</span>}
               </div>
-              <span className="muted small-text">1 Database Bersama</span>
+              <span className="muted small-text">Keuangan Keluarga Bersama</span>
             </div>
           </div>
 
           <div className="topbar-actions">
-            <input
-              type="text"
-              className="who-input"
-              maxLength={25}
-              value={who}
-              onChange={(e) => handleWhoChange(e.target.value)}
-              placeholder="Nama (opsional)"
-              title="Nama penginput (tersimpan di browser ini saja)"
-              aria-label="Nama penginput"
-            />
+            {/* Switcher Role Aktif (Suami / Istri / Anak) */}
+            <div className="header-role-switch" role="group" aria-label="Role aktif di perangkat ini">
+              {ROLES.map((r) => (
+                <button
+                  key={r.id}
+                  type="button"
+                  className={`header-role-btn ${activeRole === r.id ? 'active' : ''}`}
+                  style={
+                    activeRole === r.id
+                      ? { background: r.soft, color: r.color, borderColor: r.color }
+                      : undefined
+                  }
+                  onClick={() => handleSelectActiveRole(r.id)}
+                  title={`Isi otomatis sebagai ${r.label}`}
+                >
+                  {r.label}
+                </button>
+              ))}
+            </div>
+
             <div className="month-nav" aria-label="Pilih bulan">
               <button
                 type="button"
@@ -423,6 +477,7 @@ export default function HomePage() {
                 &rsaquo;
               </button>
             </div>
+
             {month !== getTodayMonth() && (
               <button
                 type="button"
@@ -434,351 +489,580 @@ export default function HomePage() {
             )}
           </div>
         </div>
+
+        {/* Tab Navigasi */}
+        <nav className="container nav-tabs" aria-label="Menu utama">
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'overview' ? 'active' : ''}`}
+            onClick={() => setActiveTab('overview')}
+          >
+            Ringkasan & Input
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'analytics' ? 'active' : ''}`}
+            onClick={() => setActiveTab('analytics')}
+          >
+            Analitik & Grafik
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'budgets' ? 'active' : ''}`}
+            onClick={() => setActiveTab('budgets')}
+          >
+            Budget Kategori
+            {metrics.overBudgetCats.length > 0 && (
+              <span className="nav-badge danger">{metrics.overBudgetCats.length}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'planning' ? 'active' : ''}`}
+            onClick={() => setActiveTab('planning')}
+          >
+            Rutin & Tabungan
+            {metrics.pendingRecurringCount > 0 && (
+              <span className="nav-badge">{metrics.pendingRecurringCount}</span>
+            )}
+          </button>
+        </nav>
       </header>
 
       <main className="container main-content">
-        {/* 3 Kartu Ringkasan */}
-        <section className="summary-grid" aria-label="Ringkasan bulan ini">
-          <article className="card summary-card">
-            <span className="card-label">Saldo Bulan Ini</span>
-            <strong
-              className={`summary-value ${
-                balance < 0 ? 'text-expense' : balance > 0 ? 'text-income' : ''
-              }`}
-            >
-              {formatRupiah(balance)}
-            </strong>
-            <span className="muted small-text">{transactions.length} transaksi</span>
-          </article>
-          <article className="card summary-card">
-            <span className="card-label">Total Pemasukan</span>
-            <strong className="summary-value text-income">{formatRupiah(income)}</strong>
-            <span className="muted small-text">Uang masuk bersama</span>
-          </article>
-          <article className="card summary-card">
-            <span className="card-label">Total Pengeluaran</span>
-            <strong className="summary-value text-expense">{formatRupiah(expense)}</strong>
-            <span className="muted small-text">Uang keluar bersama</span>
-          </article>
-        </section>
-
-        {/* Target Budget Bulanan */}
-        <section className="card">
-          <div className="card-header">
-            <div>
-              <h2>Target Pengeluaran Bulanan</h2>
-              <p className="muted small-text">
-                {budgetLimit > 0
-                  ? `${formatRupiah(expense)} dari target ${formatRupiah(budgetLimit)}`
-                  : 'Belum ada target pengeluaran bulan ini.'}
-              </p>
-            </div>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setBudgetInput(budgetLimit > 0 ? formatNumericInput(budgetLimit) : '');
-                setShowBudgetForm(true);
-              }}
-            >
-              Atur Target
-            </button>
-          </div>
-
-          {showBudgetForm && (
-            <form className="budget-form" onSubmit={handleSaveBudget}>
-              <div className="input-prefix">
-                <span>Rp</span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={budgetInput}
-                  onChange={(e) => setBudgetInput(formatNumericInput(e.target.value))}
-                  placeholder="Contoh: 5.000.000"
-                  aria-label="Nominal target bulanan"
-                  autoFocus
-                />
-              </div>
-              <div className="budget-form-actions">
-                <button type="submit" className="btn btn-primary btn-sm" disabled={savingBudget}>
-                  {savingBudget ? 'Menyimpan...' : 'Simpan'}
-                </button>
+        {/* ==================== TAB 1: RINGKASAN & INPUT ==================== */}
+        {activeTab === 'overview' && (
+          <>
+            {/* Peringatan kategori over budget */}
+            {metrics.overBudgetCats.length > 0 && (
+              <div className="alert-strip">
+                <span>
+                  <strong>Perhatian Budget:</strong> Kategori{' '}
+                  <strong>{metrics.overBudgetCats.join(', ')}</strong> sudah melebihi batas bulan ini.
+                </span>
                 <button
                   type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setShowBudgetForm(false)}
+                  className="btn btn-secondary btn-xs"
+                  onClick={() => setActiveTab('budgets')}
                 >
-                  Batal
+                  Lihat Detail
                 </button>
               </div>
-            </form>
-          )}
+            )}
 
-          {budgetLimit > 0 && (
-            <div className="progress-wrap">
-              <div className="progress-track">
-                <div className={budgetBarClass} style={{ width: `${Math.min(budgetPct, 100)}%` }} />
-              </div>
-              <div className="progress-meta">
-                <span>{budgetPct}% terpakai</span>
-                <span>
-                  {budgetRemaining >= 0
-                    ? `Sisa ${formatRupiah(budgetRemaining)}`
-                    : `Melebihi ${formatRupiah(Math.abs(budgetRemaining))}`}
-                </span>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* 2 Kolom Utama */}
-        <div className="dashboard-grid">
-          <div className="stack-md">
-            {/* Form Tambah/Edit */}
-            <section className="card" ref={formRef}>
-              <div className="card-header">
-                <h2>{editingId ? 'Edit Transaksi' : 'Tambah Transaksi'}</h2>
-                {editingId && (
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => resetForm(month)}
-                  >
-                    Batal Edit
-                  </button>
-                )}
-              </div>
-
-              <form className="stack-sm" onSubmit={handleSubmitTx}>
-                <div className="type-toggle" role="group" aria-label="Tipe transaksi">
-                  <button
-                    type="button"
-                    className={`type-btn expense ${formType === 'expense' ? 'active' : ''}`}
-                    onClick={() => handleSelectType('expense')}
-                  >
-                    Pengeluaran
-                  </button>
-                  <button
-                    type="button"
-                    className={`type-btn income ${formType === 'income' ? 'active' : ''}`}
-                    onClick={() => handleSelectType('income')}
-                  >
-                    Pemasukan
-                  </button>
+            {/* 4 Kartu KPI */}
+            <section className="kpi-grid" aria-label="Ringkasan keuangan">
+              <article className="card summary-card">
+                <span className="card-label">Saldo Bulan Ini</span>
+                <strong
+                  className={`summary-value ${
+                    metrics.balance < 0 ? 'text-expense' : metrics.balance > 0 ? 'text-income' : ''
+                  }`}
+                >
+                  {formatRupiah(metrics.balance)}
+                </strong>
+                <div className="kpi-foot">
+                  <span className="muted small-text">{transactions.length} transaksi</span>
+                  {renderDelta(metrics.balance, prevMonthSummary.balance, false)}
                 </div>
+              </article>
 
-                <div className="field">
-                  <label htmlFor="tx-amount">Nominal (Rp)</label>
+              <article className="card summary-card">
+                <span className="card-label">Total Pemasukan</span>
+                <strong className="summary-value text-income">{formatRupiah(metrics.income)}</strong>
+                <div className="kpi-foot">
+                  <span className="muted small-text">Bulan lalu: {formatCompactRupiah(prevMonthSummary.income)}</span>
+                  {renderDelta(metrics.income, prevMonthSummary.income, false)}
+                </div>
+              </article>
+
+              <article className="card summary-card">
+                <span className="card-label">Total Pengeluaran</span>
+                <strong className="summary-value text-expense">{formatRupiah(metrics.expense)}</strong>
+                <div className="kpi-foot">
+                  <span className="muted small-text">Bulan lalu: {formatCompactRupiah(prevMonthSummary.expense)}</span>
+                  {renderDelta(metrics.expense, prevMonthSummary.expense, true)}
+                </div>
+              </article>
+
+              <article className="card summary-card">
+                <span className="card-label">Rata-rata / Hari</span>
+                <strong className="summary-value">{formatRupiah(metrics.avgDailyExpense)}</strong>
+                <span className="muted small-text">
+                  {metrics.isCurrentMonth
+                    ? `Estimasi akhir bln: ${formatCompactRupiah(metrics.projectedExpense)}`
+                    : `Total ${month}`}
+                </span>
+              </article>
+            </section>
+
+            {/* Target Budget Bulanan */}
+            <section className="card">
+              <div className="card-header">
+                <div>
+                  <h2>Target Pengeluaran Bulanan</h2>
+                  <p className="muted small-text">
+                    {budgetLimit > 0
+                      ? `${formatRupiah(metrics.expense)} dari target ${formatRupiah(budgetLimit)}`
+                      : 'Atur target bulanan agar aplikasi bisa menghitung batas belanja harian yang aman.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setBudgetInput(budgetLimit > 0 ? formatNumericInput(budgetLimit) : '');
+                    setShowBudgetForm(true);
+                  }}
+                >
+                  Atur Target
+                </button>
+              </div>
+
+              {showBudgetForm && (
+                <form className="budget-form" onSubmit={handleSaveBudget}>
                   <div className="input-prefix">
                     <span>Rp</span>
                     <input
-                      id="tx-amount"
                       type="text"
                       inputMode="numeric"
-                      required
-                      value={amountInput}
-                      onChange={(e) => setAmountInput(formatNumericInput(e.target.value))}
-                      placeholder="50.000"
-                      autoComplete="off"
+                      value={budgetInput}
+                      onChange={(e) => setBudgetInput(formatNumericInput(e.target.value))}
+                      placeholder="Contoh: 5.000.000"
+                      aria-label="Nominal target bulanan"
+                      autoFocus
                     />
                   </div>
-                </div>
-
-                <div className="field-row">
-                  <div className="field">
-                    <label htmlFor="tx-category">Kategori</label>
-                    <select
-                      id="tx-category"
-                      value={category}
-                      onChange={(e) => setCategory(e.target.value)}
-                      required
+                  <div className="budget-form-actions">
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={savingBudget}>
+                      {savingBudget ? 'Menyimpan...' : 'Simpan'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setShowBudgetForm(false)}
                     >
-                      {(CATEGORIES[formType] || CATEGORIES.expense).map((cat) => (
-                        <option key={cat} value={cat}>
-                          {cat}
-                        </option>
-                      ))}
-                    </select>
+                      Batal
+                    </button>
                   </div>
-                  <div className="field">
-                    <label htmlFor="tx-date">Tanggal</label>
-                    <input
-                      id="tx-date"
-                      type="date"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                      required
+                </form>
+              )}
+
+              {budgetLimit > 0 && (
+                <div className="progress-wrap">
+                  <div className="progress-track">
+                    <div
+                      className={`progress-bar ${
+                        budgetPct >= 100 ? 'danger' : budgetPct >= 75 ? 'warning' : ''
+                      }`}
+                      style={{ width: `${Math.min(budgetPct, 100)}%` }}
                     />
                   </div>
+                  <div className="progress-meta">
+                    <span>{budgetPct}% terpakai</span>
+                    <span>
+                      {budgetRemaining >= 0
+                        ? `Sisa ${formatRupiah(budgetRemaining)}${
+                            safeDailyBudget > 0
+                              ? ` • Aman ${formatRupiah(safeDailyBudget)}/hari (${metrics.remainingDays} hr)`
+                              : ''
+                          }`
+                        : `Melebihi ${formatRupiah(Math.abs(budgetRemaining))}`}
+                    </span>
+                  </div>
                 </div>
-
-                <div className="field">
-                  <label htmlFor="tx-note">Catatan (opsional)</label>
-                  <input
-                    id="tx-note"
-                    type="text"
-                    maxLength={120}
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    placeholder="Contoh: Belanja sayur, Bensin, Listrik..."
-                  />
-                </div>
-
-                <button type="submit" className="btn btn-primary btn-full" disabled={saving}>
-                  {saving
-                    ? editingId
-                      ? 'Memperbarui...'
-                      : 'Menyimpan...'
-                    : editingId
-                      ? 'Update Transaksi'
-                      : 'Simpan Transaksi'}
-                </button>
-              </form>
+              )}
             </section>
 
-            {/* Pengeluaran per Kategori */}
-            <section className="card">
-              <div className="card-header">
-                <h2>Pengeluaran per Kategori</h2>
-                <span className="muted small-text">{expense > 0 ? formatRupiah(expense) : ''}</span>
-              </div>
-              <div className="category-list">
-                {categoryBreakdown.length === 0 ? (
-                  <p className="empty-text">Belum ada pengeluaran di bulan ini.</p>
-                ) : (
-                  categoryBreakdown.map((item, idx) => {
-                    const pct = expense > 0 ? Math.round((item.total / expense) * 100) : 0;
-                    return (
-                      <div className="cat-item" key={item.name}>
-                        <div className="cat-row">
-                          <span className="cat-name">{item.name}</span>
-                          <span className="muted">
-                            {formatRupiah(item.total)} ({pct}%)
-                          </span>
-                        </div>
-                        <div className="cat-track">
-                          <div
-                            className="cat-bar"
-                            style={{
-                              width: `${pct}%`,
-                              background: CAT_COLORS[idx % CAT_COLORS.length]
-                            }}
-                          />
-                        </div>
+            {/* 2 Kolom: Form Input + Role Ringkas | Riwayat Transaksi */}
+            <div className="dashboard-grid">
+              <div className="stack-md">
+                {/* Form Tambah Transaksi */}
+                <section className="card">
+                  <div className="card-header">
+                    <h2>Tambah Transaksi</h2>
+                    <span className="muted small-text">Cepat & real-time</span>
+                  </div>
+
+                  <form className="stack-sm" onSubmit={handleAddTransaction}>
+                    <div className="type-toggle" role="group" aria-label="Tipe transaksi">
+                      <button
+                        type="button"
+                        className={`type-btn expense ${formType === 'expense' ? 'active' : ''}`}
+                        onClick={() => handleSelectType('expense')}
+                      >
+                        Pengeluaran
+                      </button>
+                      <button
+                        type="button"
+                        className={`type-btn income ${formType === 'income' ? 'active' : ''}`}
+                        onClick={() => handleSelectType('income')}
+                      >
+                        Pemasukan
+                      </button>
+                    </div>
+
+                    <div className="field">
+                      <label>Diisi oleh (Role)</label>
+                      <div className="role-selector" role="group" aria-label="Pilih role penginput">
+                        {ROLES.map((r) => (
+                          <button
+                            key={r.id}
+                            type="button"
+                            className={`role-chip ${formRole === r.id ? 'active' : ''}`}
+                            style={
+                              formRole === r.id
+                                ? { background: r.soft, borderColor: r.color, color: r.color }
+                                : undefined
+                            }
+                            onClick={() => setFormRole(r.id)}
+                          >
+                            {r.label}
+                          </button>
+                        ))}
                       </div>
-                    );
-                  })
-                )}
-              </div>
-            </section>
-          </div>
+                    </div>
 
-          {/* Riwayat Transaksi */}
-          <section className="card">
-            <div className="card-header">
-              <h2>Riwayat Transaksi</h2>
-              <div className="history-actions">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => fetchMonthData(month)}
-                  disabled={loading}
-                >
-                  Refresh
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={handleExportExcel}
-                  disabled={exporting}
-                >
-                  {exporting ? 'Menyiapkan...' : 'Export Excel'}
-                </button>
-              </div>
-            </div>
-
-            <div className="filter-bar">
-              <select
-                value={filterType}
-                onChange={(e) => setFilterType(e.target.value)}
-                aria-label="Filter tipe transaksi"
-              >
-                <option value="all">Semua Tipe</option>
-                <option value="expense">Pengeluaran</option>
-                <option value="income">Pemasukan</option>
-              </select>
-              <input
-                type="search"
-                value={filterSearch}
-                onChange={(e) => setFilterSearch(e.target.value)}
-                placeholder="Cari catatan, kategori, atau nama..."
-                aria-label="Cari transaksi"
-              />
-            </div>
-
-            {filteredTransactions.length === 0 ? (
-              <p className="empty-text">
-                {loading
-                  ? 'Memuat transaksi...'
-                  : transactions.length > 0
-                    ? 'Tidak ada transaksi yang cocok dengan filter.'
-                    : 'Belum ada transaksi untuk bulan ini.'}
-              </p>
-            ) : (
-              <ul className="tx-list" aria-live="polite">
-                {filteredTransactions.map((tx) => (
-                  <li className="tx-item" key={tx.id}>
-                    <div className="tx-main">
-                      <div className="tx-top">
-                        <span className={`tx-badge ${tx.type}`}>{tx.category}</span>
-                        <span className="tx-note">
-                          {tx.note || (tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran')}
-                        </span>
+                    <div className="field">
+                      <label htmlFor="tx-amount">Nominal (Rp)</label>
+                      <div className="input-prefix">
+                        <span>Rp</span>
+                        <input
+                          id="tx-amount"
+                          type="text"
+                          inputMode="numeric"
+                          required
+                          value={amountInput}
+                          onChange={(e) => setAmountInput(formatNumericInput(e.target.value))}
+                          placeholder="50.000"
+                          autoComplete="off"
+                        />
                       </div>
-                      <div className="tx-meta">
-                        <span>{formatDateDisplay(tx.date)}</span>
-                        {tx.createdBy && (
-                          <>
-                            <span>•</span>
-                            <span className="tx-author">oleh {tx.createdBy}</span>
-                          </>
+                      <div className="quick-amounts" aria-label="Tambah nominal cepat">
+                        {QUICK_AMOUNTS.map((val) => (
+                          <button
+                            key={val}
+                            type="button"
+                            className="quick-chip"
+                            onClick={() => handleQuickAmount(val)}
+                          >
+                            +{formatCompactRupiah(val)}
+                          </button>
+                        ))}
+                        {amountInput && (
+                          <button
+                            type="button"
+                            className="quick-chip clear"
+                            onClick={() => setAmountInput('')}
+                          >
+                            Reset
+                          </button>
                         )}
                       </div>
                     </div>
 
-                    <div className="tx-right">
-                      <span
-                        className={`tx-amount ${
-                          tx.type === 'income' ? 'text-income' : 'text-expense'
-                        }`}
-                      >
-                        {tx.type === 'income' ? '+ ' : '- '}
-                        {formatRupiah(tx.amount)}
-                      </span>
-                      <div className="tx-actions">
-                        <button
-                          type="button"
-                          className="tx-action-btn"
-                          onClick={() => handleStartEdit(tx)}
+                    <div className="field-row">
+                      <div className="field">
+                        <label htmlFor="tx-category">Kategori</label>
+                        <select
+                          id="tx-category"
+                          value={category}
+                          onChange={(e) => setCategory(e.target.value)}
+                          required
                         >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          className="tx-action-btn delete"
-                          onClick={() => handleDelete(tx)}
+                          {(CATEGORIES[formType] || CATEGORIES.expense).map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="field">
+                        <label htmlFor="tx-wallet">Dompet / Metode</label>
+                        <select
+                          id="tx-wallet"
+                          value={wallet}
+                          onChange={(e) => handleWalletChange(e.target.value)}
+                          required
                         >
-                          Hapus
-                        </button>
+                          {WALLETS.map((w) => (
+                            <option key={w} value={w}>
+                              {w}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        </div>
+
+                    <div className="field-row">
+                      <div className="field">
+                        <label htmlFor="tx-date">Tanggal</label>
+                        <input
+                          id="tx-date"
+                          type="date"
+                          value={date}
+                          onChange={(e) => setDate(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor="tx-note">Catatan</label>
+                        <input
+                          id="tx-note"
+                          type="text"
+                          maxLength={140}
+                          value={note}
+                          onChange={(e) => setNote(e.target.value)}
+                          placeholder="Contoh: Sayur, Bensin, Jajan..."
+                        />
+                      </div>
+                    </div>
+
+                    <button type="submit" className="btn btn-primary btn-full" disabled={saving}>
+                      {saving ? 'Menyimpan...' : `Simpan sebagai ${formRole}`}
+                    </button>
+                  </form>
+                </section>
+
+                {/* Ringkas per Anggota Keluarga */}
+                <section className="card">
+                  <div className="card-header">
+                    <h2>Pengeluaran per Anggota</h2>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs"
+                      onClick={() => setActiveTab('analytics')}
+                    >
+                      Detail Grafik &rsaquo;
+                    </button>
+                  </div>
+                  <div className="category-list">
+                    {metrics.roleSummary.map((r) => {
+                      const pct =
+                        metrics.expense > 0 ? Math.round((r.expense / metrics.expense) * 100) : 0;
+                      return (
+                        <div className="cat-item" key={r.id}>
+                          <div className="cat-row">
+                            <span className="tx-top">
+                              <span
+                                className="role-pill tiny"
+                                style={{
+                                  background: r.soft,
+                                  color: r.color,
+                                  borderColor: r.border
+                                }}
+                              >
+                                {r.label}
+                              </span>
+                              <span className="muted small-text">{r.count}x</span>
+                            </span>
+                            <span className="cat-name">
+                              {formatRupiah(r.expense)} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="cat-track">
+                            <div
+                              className="cat-bar"
+                              style={{ width: `${pct}%`, background: r.color }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              </div>
+
+              {/* Riwayat Transaksi */}
+              <section className="card">
+                <div className="card-header">
+                  <div>
+                    <h2>Riwayat Transaksi</h2>
+                    <span className="muted small-text">
+                      Menampilkan {filteredTransactions.length} dari {transactions.length} transaksi
+                    </span>
+                  </div>
+                  <div className="history-actions">
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => fetchDashboard(month)}
+                      disabled={loading}
+                    >
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={handleExportExcel}
+                      disabled={exporting}
+                    >
+                      {exporting ? 'Menyiapkan...' : 'Export Excel'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Filter Multi-Dimensi */}
+                <div className="filter-grid">
+                  <select
+                    value={filterRole}
+                    onChange={(e) => setFilterRole(e.target.value)}
+                    aria-label="Filter role anggota"
+                  >
+                    <option value="all">Semua Role</option>
+                    {ROLES.map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={filterType}
+                    onChange={(e) => setFilterType(e.target.value)}
+                    aria-label="Filter tipe transaksi"
+                  >
+                    <option value="all">Semua Tipe</option>
+                    <option value="expense">Pengeluaran</option>
+                    <option value="income">Pemasukan</option>
+                  </select>
+
+                  <select
+                    value={filterWallet}
+                    onChange={(e) => setFilterWallet(e.target.value)}
+                    aria-label="Filter dompet"
+                  >
+                    <option value="all">Semua Dompet</option>
+                    {WALLETS.map((w) => (
+                      <option key={w} value={w}>
+                        {w}
+                      </option>
+                    ))}
+                  </select>
+
+                  <input
+                    type="search"
+                    value={filterSearch}
+                    onChange={(e) => setFilterSearch(e.target.value)}
+                    placeholder="Cari catatan / kategori..."
+                    aria-label="Cari transaksi"
+                  />
+                </div>
+
+                {filteredTransactions.length === 0 ? (
+                  <p className="empty-text">
+                    {loading
+                      ? 'Memuat transaksi...'
+                      : transactions.length > 0
+                        ? 'Tidak ada transaksi yang cocok dengan filter.'
+                        : 'Belum ada transaksi untuk bulan ini.'}
+                  </p>
+                ) : (
+                  <ul className="tx-list" aria-live="polite">
+                    {filteredTransactions.map((tx) => {
+                      const roleMeta = getRoleMeta(tx.role);
+                      return (
+                        <li className="tx-item" key={tx.id}>
+                          <div className="tx-main">
+                            <div className="tx-top">
+                              <span
+                                className="role-pill tiny"
+                                style={{
+                                  background: roleMeta.soft,
+                                  color: roleMeta.color,
+                                  borderColor: roleMeta.border
+                                }}
+                              >
+                                {roleMeta.label}
+                              </span>
+                              <span className={`tx-badge ${tx.type}`}>{tx.category}</span>
+                              <span className="tx-note">
+                                {tx.note || (tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran')}
+                              </span>
+                            </div>
+                            <div className="tx-meta">
+                              <span>{formatDateDisplay(tx.date)}</span>
+                              <span>•</span>
+                              <span>{tx.wallet}</span>
+                            </div>
+                          </div>
+
+                          <div className="tx-right">
+                            <span
+                              className={`tx-amount ${
+                                tx.type === 'income' ? 'text-income' : 'text-expense'
+                              }`}
+                            >
+                              {tx.type === 'income' ? '+ ' : '- '}
+                              {formatRupiah(tx.amount)}
+                            </span>
+                            <div className="tx-actions">
+                              <button
+                                type="button"
+                                className="tx-action-btn edit"
+                                onClick={() => setEditingTx(tx)}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="tx-action-btn delete"
+                                onClick={() => handleDelete(tx)}
+                              >
+                                Hapus
+                              </button>
+                            </div>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            </div>
+          </>
+        )}
+
+        {/* ==================== TAB 2: ANALITIK & GRAFIK ==================== */}
+        {activeTab === 'analytics' && (
+          <ChartsView month={month} transactions={transactions} trend={trend} />
+        )}
+
+        {/* ==================== TAB 3: BUDGET KATEGORI ==================== */}
+        {activeTab === 'budgets' && (
+          <CategoryBudgetView
+            month={month}
+            transactions={transactions}
+            budgetLimit={budgetLimit}
+            categoryLimits={categoryLimits}
+            activeRole={activeRole}
+            onSaved={() => fetchDashboard(month, true)}
+            showToast={showToast}
+          />
+        )}
+
+        {/* ==================== TAB 4: RUTIN & TABUNGAN ==================== */}
+        {activeTab === 'planning' && (
+          <RecurringAndGoalsView
+            month={month}
+            transactions={transactions}
+            recurring={recurring}
+            goals={goals}
+            activeRole={activeRole}
+            onChanged={() => fetchDashboard(month, true)}
+            showToast={showToast}
+          />
+        )}
       </main>
+
+      {/* Modal Edit Transaksi */}
+      {editingTx && (
+        <EditTransactionModal
+          transaction={editingTx}
+          onClose={() => setEditingTx(null)}
+          onSave={handleSaveEdit}
+        />
+      )}
 
       {toast && (
         <div className={`toast ${toast.isError ? 'error' : ''}`} role="status" aria-live="polite">

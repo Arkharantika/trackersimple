@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/mongodb';
+import { normalizeRole, normalizeWallet } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,17 +30,23 @@ export async function GET(request) {
       db.collection('budgets').findOne({ month })
     ]);
 
-    const transactions = txDocs.map((doc) => ({
-      id: doc._id.toString(),
-      date: doc.date,
-      month: doc.month,
-      type: doc.type === 'income' ? 'income' : 'expense',
-      category: doc.category || 'Lainnya',
-      amount: Math.round(Number(doc.amount) || 0),
-      note: doc.note || '',
-      createdBy: doc.createdBy || '',
-      createdAt: doc.createdAt || ''
-    }));
+    const transactions = txDocs.map((doc) => {
+      const role = normalizeRole(doc.role || doc.createdBy, 'Suami');
+      return {
+        id: doc._id.toString(),
+        date: doc.date,
+        month: doc.month,
+        type: doc.type === 'income' ? 'income' : 'expense',
+        category: doc.category || 'Lainnya',
+        amount: Math.round(Number(doc.amount) || 0),
+        note: doc.note || '',
+        role,
+        wallet: normalizeWallet(doc.wallet),
+        createdBy: doc.createdBy || role,
+        recurringId: doc.recurringId || '',
+        createdAt: doc.createdAt || ''
+      };
+    });
 
     return NextResponse.json({
       month,
@@ -61,8 +68,11 @@ export async function POST(request) {
     const amount = Math.round(Number(body.amount) || 0);
     const category = String(body.category || '').trim() || 'Lainnya';
     const date = String(body.date || '').trim();
-    const note = String(body.note || '').trim().slice(0, 120);
-    const createdBy = String(body.createdBy || '').trim().slice(0, 30);
+    const note = String(body.note || '').trim().slice(0, 140);
+    const role = normalizeRole(body.role || body.createdBy, 'Suami');
+    const wallet = normalizeWallet(body.wallet);
+    const createdBy = String(body.createdBy || role).trim().slice(0, 30) || role;
+    const recurringId = String(body.recurringId || '').trim().slice(0, 50);
 
     if (amount <= 0 || !Number.isFinite(amount)) {
       return NextResponse.json({ error: 'Nominal harus lebih dari 0.' }, { status: 400 });
@@ -78,7 +88,10 @@ export async function POST(request) {
       category,
       amount,
       note,
+      role,
+      wallet,
       createdBy,
+      recurringId,
       createdAt: new Date().toISOString()
     };
 
