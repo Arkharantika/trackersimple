@@ -76,10 +76,29 @@ export default function LippoTabs({ items, value, onChange, level = 'page', size
       id={tabsId}
       value={value}
       onChange={handleChange}
-      variant={style === 'underline' ? 'standard' : 'fullWidth'} // v2.0: Underline selebar konten, Pill memenuhi lebar
+      variant={style === 'underline' ? 'scrollable' : 'fullWidth'}
+      scrollButtons={false}
+      allowScrollButtonsMobile={false}
       aria-label={ariaLabel}
       className={`LippoTabs-${style} LippoTabs-${effectiveSize}`}
-      sx={sx}
+      sx={[
+        style === 'underline' && {
+          '& .MuiTabs-flexContainer': {
+            gap: { xs: '4px', sm: undefined },
+            width: { xs: '100%', sm: 'auto' }
+          },
+          '& .MuiTab-root': {
+            minWidth: { xs: 0, sm: 'auto' },
+            flex: { xs: '1 1 auto', sm: '0 0 auto' },
+            px: { xs: '8px', sm: '16px' },
+            fontSize: { xs: '0.75rem', sm: undefined },
+            '& .MuiTab-iconWrapper': {
+              mr: { xs: '4px', sm: undefined }
+            }
+          }
+        },
+        ...(Array.isArray(sx) ? sx : [sx])
+      ]}
     >
       {items.map((item) => {
         const suffix = valueId(item.value);

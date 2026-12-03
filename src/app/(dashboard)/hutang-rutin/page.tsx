@@ -948,8 +948,8 @@ export default function HutangRutinPage() {
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
             {(
               [
-                ['payable', 'Hutang Saya (Harus Dibayar)', 'var(--color-accent-coral-background-fill)', 'var(--color-status-error-text)'],
-                ['receivable', 'Piutang (Orang Pinjam ke Saya)', 'var(--color-accent-blue-background-fill)', 'var(--color-status-info-text)']
+                ['payable', 'Hutang Saya', 'var(--color-accent-coral-background-fill)', 'var(--color-status-error-text)'],
+                ['receivable', 'Piutang (Tagihan)', 'var(--color-accent-blue-background-fill)', 'var(--color-status-info-text)']
               ] as const
             ).map(([key, label, activeBg, activeFg]) => {
               const active = dType === key;
@@ -960,7 +960,9 @@ export default function HutangRutinPage() {
                   type="button"
                   onClick={() => setDType(key)}
                   sx={{
-                    height: 38,
+                    minHeight: 40,
+                    px: 1,
+                    py: 0.75,
                     borderRadius: '8px',
                     cursor: 'pointer',
                     fontSize: '0.8125rem',

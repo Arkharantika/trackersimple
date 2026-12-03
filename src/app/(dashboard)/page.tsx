@@ -84,9 +84,9 @@ function HeroStatCard({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: 1.5,
-        minHeight: 118,
-        p: 2.5,
+        gap: 1.25,
+        minHeight: { xs: 96, sm: 118 },
+        p: { xs: 2, sm: 2.5 },
         borderRadius: '10px',
         bgcolor: bg
       }}
@@ -742,26 +742,29 @@ export default function OverviewPage() {
               })}
             </Stack>
 
-            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ sm: 'flex-end' }}>
-              <Box sx={{ width: { xs: '100%', sm: 160 } }}>
-                <Field
-                  size="small"
-                  label="Dari Tanggal"
-                  inputType="date"
-                  value={rangeMode === 'all' ? '' : rangeStart}
-                  onChange={(e) => changeRangeStart(e.target.value)}
-                />
-              </Box>
-              <Box sx={{ width: { xs: '100%', sm: 160 } }}>
-                <Field
-                  size="small"
-                  label="Sampai Tanggal"
-                  inputType="date"
-                  value={rangeMode === 'all' ? '' : rangeEnd}
-                  onChange={(e) => changeRangeEnd(e.target.value)}
-                />
-              </Box>
-            </Stack>
+            <Box
+              sx={{
+                display: 'grid',
+                gap: 1.25,
+                gridTemplateColumns: { xs: 'repeat(2, minmax(0, 1fr))', sm: '160px 160px' },
+                alignItems: 'end'
+              }}
+            >
+              <Field
+                size="small"
+                label="Dari Tanggal"
+                inputType="date"
+                value={rangeMode === 'all' ? '' : rangeStart}
+                onChange={(e) => changeRangeStart(e.target.value)}
+              />
+              <Field
+                size="small"
+                label="Sampai Tanggal"
+                inputType="date"
+                value={rangeMode === 'all' ? '' : rangeEnd}
+                onChange={(e) => changeRangeEnd(e.target.value)}
+              />
+            </Box>
           </Stack>
         </FormSection>
 
@@ -921,7 +924,13 @@ export default function OverviewPage() {
               : 'Belum ada target pengeluaran bulanan. Atur batas agar pengeluaran keluarga lebih terkendali.'
           }
           actions={
-            <Stack direction="row" spacing={1} alignItems="center">
+            <Stack
+              direction="row"
+              spacing={1}
+              alignItems="center"
+              justifyContent={{ xs: 'space-between', sm: 'flex-end' }}
+              flexWrap="wrap"
+            >
               {budgetLimit > 0 && (
                 <StatusPill
                   label={budgetPct >= 100 ? `Over (${budgetPct}%)` : budgetPct >= 75 ? `Waspada (${budgetPct}%)` : `Aman (${budgetPct}%)`}
@@ -1269,7 +1278,8 @@ export default function OverviewPage() {
                 role="group"
                 aria-label="Mode tampilan riwayat transaksi"
                 sx={{
-                  display: 'inline-flex',
+                  display: 'flex',
+                  width: { xs: '100%', sm: 'auto' },
                   p: '3px',
                   borderRadius: '8px',
                   bgcolor: 'var(--color-black-300)',
@@ -1290,6 +1300,7 @@ export default function OverviewPage() {
                       type="button"
                       onClick={() => setHistoryScope(key)}
                       sx={{
+                        flex: { xs: 1, sm: 'none' },
                         height: 30,
                         px: 1.25,
                         border: 0,
@@ -1453,8 +1464,8 @@ export default function OverviewPage() {
                 ref={feedScrollRef}
                 className="lippo-scroll"
                 sx={{
-                  maxHeight: 740,
-                  overflowY: 'auto',
+                  maxHeight: { xs: 'none', lg: 740 },
+                  overflowY: { xs: 'visible', lg: 'auto' },
                   borderRadius: '8px',
                   border: '1px solid var(--color-black-400)',
                   bgcolor: 'var(--color-background-primary)'
@@ -1464,15 +1475,15 @@ export default function OverviewPage() {
                   <Box key={group.month}>
                     <Box
                       sx={{
-                        position: 'sticky',
+                        position: { xs: 'static', lg: 'sticky' },
                         top: 0,
                         zIndex: 2,
                         display: 'flex',
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         flexWrap: 'wrap',
-                        gap: 1,
-                        px: 2,
+                        gap: 0.75,
+                        px: { xs: 1.5, sm: 2 },
                         py: 1,
                         bgcolor: 'var(--color-black-300)',
                         borderBottom: '1px solid var(--color-black-400)'
@@ -1481,7 +1492,7 @@ export default function OverviewPage() {
                       <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
                         {group.label}
                       </Typography>
-                      <Stack direction="row" spacing={1.5} alignItems="center">
+                      <Stack direction="row" spacing={1.25} alignItems="center">
                         {group.income > 0 && (
                           <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-status-success-text)' }}>
                             +{formatCompactRupiah(group.income)}
@@ -1510,27 +1521,28 @@ export default function OverviewPage() {
                           key={tx.id}
                           sx={{
                             display: 'flex',
-                            alignItems: 'center',
-                            gap: { xs: 1.5, sm: 2 },
-                            px: { xs: 1.5, sm: 2 },
-                            py: 1.5,
+                            alignItems: 'flex-start',
+                            gap: { xs: 1.25, sm: 2 },
+                            px: { xs: 1.25, sm: 2 },
+                            py: { xs: 1.25, sm: 1.5 },
                             borderBottom: '1px solid var(--color-black-400)',
                             transition: 'background-color .15s ease',
                             '&:last-of-type': { borderBottom: 0 },
                             '&:hover': { bgcolor: 'var(--lippo-table-hover, var(--color-black-200))' }
                           }}
                         >
+                          {/* Kolom Tanggal Ringkas */}
                           <Box
                             sx={{
-                              width: 46,
+                              width: { xs: 38, sm: 46 },
                               flexShrink: 0,
                               textAlign: 'center',
                               lineHeight: 1.15,
-                              pr: 1,
+                              pr: { xs: 0.75, sm: 1 },
                               borderRight: '1px solid var(--color-black-400)'
                             }}
                           >
-                            <Typography sx={{ fontSize: '1.125rem', fontWeight: 700, color: 'var(--color-text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                            <Typography sx={{ fontSize: { xs: '1rem', sm: '1.125rem' }, fontWeight: 700, color: 'var(--color-text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
                               {dp.day}
                             </Typography>
                             <Typography sx={{ fontSize: '0.6875rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
@@ -1541,8 +1553,10 @@ export default function OverviewPage() {
                             </Typography>
                           </Box>
 
+                          {/* Konten Transaksi Responsif (2 baris bersih di HP, sejajar lega di desktop) */}
                           <Box sx={{ flexGrow: 1, minWidth: 0 }}>
-                            <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.75} sx={{ mb: 0.35 }}>
+                            {/* Baris 1: Judul + Nominal */}
+                            <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1}>
                               <Typography
                                 sx={{
                                   fontSize: '0.875rem',
@@ -1551,101 +1565,119 @@ export default function OverviewPage() {
                                   overflow: 'hidden',
                                   textOverflow: 'ellipsis',
                                   whiteSpace: 'nowrap',
-                                  maxWidth: '100%'
+                                  minWidth: 0,
+                                  flex: 1
                                 }}
                               >
                                 {tx.note || (isTransfer ? `${tx.wallet} → ${tx.toWallet}` : tx.category)}
                               </Typography>
-                              <StatusPill label={roleMeta.label} type={roleMeta.statusType} size="small" />
-                              {isTransfer && <StatusPill label="Transfer" type="info" size="small" />}
-                              {tx.tag && (
-                                <Chip
-                                  size="small"
-                                  label={`#${tx.tag}`}
-                                  onClick={() => setFilterTag(tx.tag)}
-                                  sx={{
-                                    height: 20,
-                                    fontSize: '0.6875rem',
-                                    bgcolor: 'var(--color-black-300)',
-                                    color: 'var(--color-text-secondary)',
-                                    fontWeight: 600
-                                  }}
-                                />
-                              )}
+                              <Typography
+                                sx={{
+                                  fontSize: { xs: '0.875rem', sm: '0.9375rem' },
+                                  fontWeight: 700,
+                                  fontVariantNumeric: 'tabular-nums',
+                                  color: isTransfer
+                                    ? 'var(--color-status-info-text)'
+                                    : isIncome
+                                      ? 'var(--color-status-success-text)'
+                                      : 'var(--color-status-error-text)',
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0
+                                }}
+                              >
+                                {isTransfer ? '⇄' : isIncome ? '+' : '-'} {formatRupiah(tx.amount)}
+                              </Typography>
                             </Stack>
-                            <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.5}>
-                              {isTransfer ? (
-                                <Stack direction="row" alignItems="center" spacing={0.5}>
-                                  <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                                    {tx.wallet}
+
+                            {/* Baris 2: Kategori/Dompet + Pill + Aksi Edit/Hapus */}
+                            <Stack
+                              direction="row"
+                              justifyContent="space-between"
+                              alignItems="center"
+                              gap={1}
+                              sx={{ mt: 0.5 }}
+                            >
+                              <Box sx={{ minWidth: 0, flex: 1 }}>
+                                {isTransfer ? (
+                                  <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.5}>
+                                    <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                                      {tx.wallet}
+                                    </Typography>
+                                    <IconArrowRight size={12} color="var(--color-status-info-text)" />
+                                    <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-status-info-text)' }}>
+                                      {tx.toWallet}
+                                    </Typography>
+                                  </Stack>
+                                ) : (
+                                  <Typography
+                                    sx={{
+                                      fontSize: '0.75rem',
+                                      color: 'var(--color-text-secondary)',
+                                      wordBreak: 'break-word'
+                                    }}
+                                  >
+                                    {tx.category}
+                                    {tx.subCategory ? ` › ${tx.subCategory}` : ''} • {tx.wallet}
                                   </Typography>
-                                  <IconArrowRight size={12} color="var(--color-status-info-text)" />
-                                  <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-status-info-text)' }}>
-                                    {tx.toWallet}
-                                  </Typography>
+                                )}
+                                <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.5} sx={{ mt: 0.5 }}>
+                                  <StatusPill label={roleMeta.label} type={roleMeta.statusType} size="small" />
+                                  {isTransfer && <StatusPill label="Transfer" type="info" size="small" />}
+                                  {tx.tag && (
+                                    <Chip
+                                      size="small"
+                                      label={`#${tx.tag}`}
+                                      onClick={() => setFilterTag(tx.tag)}
+                                      sx={{
+                                        height: 20,
+                                        fontSize: '0.6875rem',
+                                        bgcolor: 'var(--color-black-300)',
+                                        color: 'var(--color-text-secondary)',
+                                        fontWeight: 600
+                                      }}
+                                    />
+                                  )}
                                 </Stack>
-                              ) : (
-                                <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                                  {tx.category}
-                                  {tx.subCategory ? ` › ${tx.subCategory}` : ''} • {tx.wallet}
-                                </Typography>
+                              </Box>
+
+                              {canModify && (
+                                <Stack direction="row" spacing={0.25} sx={{ flexShrink: 0 }}>
+                                  <Tooltip title="Edit transaksi">
+                                    <IconButton
+                                      size="small"
+                                      aria-label={`Edit ${tx.note || tx.category}`}
+                                      onClick={() => setEditingTx(tx)}
+                                      sx={{
+                                        width: 28,
+                                        height: 28,
+                                        borderRadius: '6px',
+                                        color: 'var(--color-text-secondary)',
+                                        '&:hover': { bgcolor: 'var(--color-mahogany-200)', color: 'var(--color-mahogany-700)' }
+                                      }}
+                                    >
+                                      <IconPencil size={15} />
+                                    </IconButton>
+                                  </Tooltip>
+                                  <Tooltip title="Hapus transaksi">
+                                    <IconButton
+                                      size="small"
+                                      aria-label={`Hapus ${tx.note || tx.category}`}
+                                      onClick={() => setDeletingTx(tx)}
+                                      sx={{
+                                        width: 28,
+                                        height: 28,
+                                        borderRadius: '6px',
+                                        color: 'var(--color-accent-coral-solid)',
+                                        '&:hover': { bgcolor: 'var(--color-accent-coral-background-fill)' }
+                                      }}
+                                    >
+                                      <IconTrash size={15} />
+                                    </IconButton>
+                                  </Tooltip>
+                                </Stack>
                               )}
                             </Stack>
                           </Box>
-
-                          <Stack alignItems="flex-end" spacing={0.5} sx={{ flexShrink: 0 }}>
-                            <Typography
-                              sx={{
-                                fontSize: '0.9375rem',
-                                fontWeight: 700,
-                                fontVariantNumeric: 'tabular-nums',
-                                color: isTransfer
-                                  ? 'var(--color-status-info-text)'
-                                  : isIncome
-                                    ? 'var(--color-status-success-text)'
-                                    : 'var(--color-status-error-text)',
-                                whiteSpace: 'nowrap'
-                              }}
-                            >
-                              {isTransfer ? '⇄' : isIncome ? '+' : '-'} {formatRupiah(tx.amount)}
-                            </Typography>
-                            {canModify && (
-                              <Stack direction="row" spacing={0.5}>
-                                <Tooltip title="Edit transaksi">
-                                  <IconButton
-                                    size="small"
-                                    aria-label={`Edit ${tx.note || tx.category}`}
-                                    onClick={() => setEditingTx(tx)}
-                                    sx={{
-                                      width: 28,
-                                      height: 28,
-                                      borderRadius: '6px',
-                                      color: 'var(--color-text-secondary)',
-                                      '&:hover': { bgcolor: 'var(--color-mahogany-200)', color: 'var(--color-mahogany-700)' }
-                                    }}
-                                  >
-                                    <IconPencil size={15} />
-                                  </IconButton>
-                                </Tooltip>
-                                <Tooltip title="Hapus transaksi">
-                                  <IconButton
-                                    size="small"
-                                    aria-label={`Hapus ${tx.note || tx.category}`}
-                                    onClick={() => setDeletingTx(tx)}
-                                    sx={{
-                                      width: 28,
-                                      height: 28,
-                                      borderRadius: '6px',
-                                      color: 'var(--color-accent-coral-solid)',
-                                      '&:hover': { bgcolor: 'var(--color-accent-coral-background-fill)' }
-                                    }}
-                                  >
-                                    <IconTrash size={15} />
-                                  </IconButton>
-                                </Tooltip>
-                              </Stack>
-                            )}
-                          </Stack>
                         </Box>
                       );
                     })}

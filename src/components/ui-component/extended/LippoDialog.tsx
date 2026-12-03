@@ -90,6 +90,15 @@ export default function LippoDialog({
         maxWidth={maxWidth}
         onClose={handleClose}
         open={open}
+        PaperProps={{
+          ...others.PaperProps,
+          sx: {
+            m: { xs: 1.5, sm: 4 },
+            width: { xs: 'calc(100% - 24px)', sm: '100%' },
+            maxHeight: { xs: 'calc(100% - 24px)', sm: 'calc(100% - 64px)' },
+            ...(others.PaperProps?.sx as object)
+          }
+        }}
         TransitionProps={{
           ...TransitionProps,
           onEntered: (node, isAppearing) => {

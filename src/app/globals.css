@@ -1,6 +1,13 @@
 /* third-party */
 @import '~react-perfect-scrollbar/dist/css/styles.css';
 
+/* ==============================|| GLOBAL MOBILE SAFETY ||============================== */
+html,
+body {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
 /* ==============================|| FONT ||============================== */
 button,
 input,

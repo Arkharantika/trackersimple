@@ -40,22 +40,38 @@ export const FormSection = ({
       bgcolor: 'var(--color-background-primary)',
       borderRadius: '10px',
       boxShadow: 'var(--shadow-elevation-4)',
-      p: 2,
+      p: { xs: 1.75, sm: 2 },
       display: 'flex',
       flexDirection: 'column',
       gap: 2,
+      minWidth: 0,
+      maxWidth: '100%',
+      overflow: 'hidden',
       ...(half ? { flex: 1, minWidth: 0 } : null)
     }}
   >
     {title && (
-      <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <Box>
+      <Stack
+        direction={{ xs: 'column', sm: 'row' }}
+        justifyContent="space-between"
+        alignItems={{ xs: 'flex-start', sm: 'center' }}
+        spacing={{ xs: 1.25, sm: 2 }}
+      >
+        <Box sx={{ minWidth: 0 }}>
           <Typography component="h2" sx={{ fontSize: '0.875rem', lineHeight: '20px', fontWeight: 600, color: 'var(--color-primary-black)' }}>
             {title}
           </Typography>
-          {subtitle && <Typography sx={{ mt: '4px', fontSize: '0.75rem', lineHeight: '16px', color: 'var(--color-black-800)' }}>{subtitle}</Typography>}
+          {subtitle && (
+            <Typography sx={{ mt: '4px', fontSize: '0.75rem', lineHeight: '16px', color: 'var(--color-black-800)', wordBreak: 'break-word' }}>
+              {subtitle}
+            </Typography>
+          )}
         </Box>
-        {actions}
+        {actions && (
+          <Box sx={{ flexShrink: 0, width: { xs: '100%', sm: 'auto' }, maxWidth: '100%' }}>
+            {actions}
+          </Box>
+        )}
       </Stack>
     )}
     {children}

@@ -60,41 +60,77 @@ const PageHeader = ({ title, description, text, status, actions, backHref, onBac
     <Box
       sx={{
         display: 'flex',
-        alignItems: 'center',
-        gap: 2,
-        p: 2.5,
-        mb: 3,
+        flexDirection: { xs: 'column', sm: 'row' },
+        alignItems: { xs: 'stretch', sm: 'center' },
+        gap: { xs: 1.5, sm: 2 },
+        p: { xs: 2, sm: 2.5 },
+        mb: { xs: 2, sm: 3 },
         bgcolor: 'var(--color-background-primary)',
-        borderRadius: 'var(--radius-md)' // v2.0 Back (58:9678): kartu tanpa garis
+        borderRadius: 'var(--radius-md)', // v2.0 Back (58:9678): kartu tanpa garis
+        maxWidth: '100%',
+        overflow: 'hidden'
       }}
     >
-      {showBack && (
-        <ButtonBase
-          aria-label="Back"
-          onClick={handleBack}
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexGrow: 1, minWidth: 0 }}>
+        {showBack && (
+          <ButtonBase
+            aria-label="Back"
+            onClick={handleBack}
+            sx={{
+              width: 42,
+              height: 42,
+              flexShrink: 0,
+              borderRadius: 'calc(var(--radius-sm) / 2)',
+              border: '1px solid var(--color-black-400)',
+              color: 'var(--color-text-primary)',
+              '&:hover': { bgcolor: 'var(--color-mahogany-300)', color: 'var(--color-mahogany-700)' },
+              '&.Mui-focusVisible': { outline: '2px solid var(--color-mahogany-700)', outlineOffset: 2 }
+            }}
+          >
+            <IconArrowLeft size={18} />
+          </ButtonBase>
+        )}
+        <Box sx={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <Typography component="h1" sx={{ fontSize: '1rem', lineHeight: '24px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+            {title}
+          </Typography>
+          {description && (
+            <Typography sx={{ fontSize: { xs: '0.8125rem', sm: '0.875rem' }, lineHeight: '20px', color: 'var(--color-text-secondary)', wordBreak: 'break-word' }}>
+              {description}
+            </Typography>
+          )}
+        </Box>
+      </Box>
+
+      {(text || status || actions) && (
+        <Box
           sx={{
-            width: 46,
-            height: 46,
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: { xs: 'flex-start', sm: 'flex-end' },
+            gap: 1,
             flexShrink: 0,
-            borderRadius: 'calc(var(--radius-sm) / 2)',
-            border: '1px solid var(--color-black-400)',
-            color: 'var(--color-text-primary)',
-            '&:hover': { bgcolor: 'var(--color-mahogany-300)', color: 'var(--color-mahogany-700)' },
-            '&.Mui-focusVisible': { outline: '2px solid var(--color-mahogany-700)', outlineOffset: 2 }
+            maxWidth: '100%'
           }}
         >
-          <IconArrowLeft size={18} />
-        </ButtonBase>
+          {text && <Typography sx={{ fontSize: '0.875rem', lineHeight: '20px', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>{text}</Typography>}
+          {status && <StatusPill label={status.label} type={status.type} />}
+          {actions && (
+            <Box
+              sx={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 1,
+                width: { xs: '100%', sm: 'auto' },
+                '& > button, & > a': { flexGrow: { xs: 1, sm: 0 } }
+              }}
+            >
+              {actions}
+            </Box>
+          )}
+        </Box>
       )}
-      <Box sx={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' }}>
-        <Typography component="h1" sx={{ fontSize: '1rem', lineHeight: '24px', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-          {title}
-        </Typography>
-        {description && <Typography sx={{ fontSize: '0.875rem', lineHeight: '20px', color: 'var(--color-text-secondary)' }}>{description}</Typography>}
-      </Box>
-      {text && <Typography sx={{ fontSize: '0.875rem', lineHeight: '20px', color: 'var(--color-text-secondary)', whiteSpace: 'nowrap' }}>{text}</Typography>}
-      {status && <StatusPill label={status.label} type={status.type} />}
-      {actions && <Box sx={{ display: 'flex', gap: 1, flexShrink: 0 }}>{actions}</Box>}
     </Box>
   );
 };

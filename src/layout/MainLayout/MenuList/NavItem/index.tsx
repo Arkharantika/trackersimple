@@ -20,6 +20,7 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 // project imports
 import useConfig from 'hooks/useConfig';
 import { handlerActiveItem, handlerDrawerOpen, useGetMenuMaster } from 'api/menu';
+import { layoutShell } from 'store/constant';
 
 // assets
 
@@ -39,7 +40,7 @@ interface NavItemProps {
 
 const NavItem = ({ item, level, isParents = false, setSelectedID }: NavItemProps) => {
   const theme = useTheme();
-  const downMD = useMediaQuery(theme.breakpoints.down('md'));
+  const downMD = useMediaQuery(`(max-width:${layoutShell.tabletBreakpoint - 0.05}px)`);
   const ref = useRef<HTMLSpanElement>(null);
 
   const pathname = usePathname();

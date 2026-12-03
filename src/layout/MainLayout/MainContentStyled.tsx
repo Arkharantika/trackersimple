@@ -18,9 +18,11 @@ interface MainStyleProps {
 
 const MainContentStyled = styled('main', {
   shouldForwardProp: (prop) => prop !== 'open' && prop !== 'borderRadius' && prop !== 'menuOrientation'
-})(({ theme, open, menuOrientation, borderRadius }: MainStyleProps) => ({
+})(({ theme, open, menuOrientation }: MainStyleProps) => ({
   backgroundColor: 'var(--color-background-secondary)', // light/dark lewat token (html[data-theme])
-  minWidth: '1%',
+  minWidth: 0,
+  maxWidth: '100%',
+  boxSizing: 'border-box',
   width: '100%',
   minHeight: `calc(100vh - ${layoutShell.headerDesktop}px)`,
   flexGrow: 1,

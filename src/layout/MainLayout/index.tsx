@@ -50,7 +50,7 @@ const MainLayout: FC<Props> = ({ children }) => {
   if (menuMasterLoading) return <Loader />;
 
   return (
-    <Box sx={{ display: 'flex' }}>
+    <Box sx={{ display: 'flex', width: '100%', maxWidth: '100%', overflowX: 'clip' }}>
       {/* header */}
       <AppBar
         enableColorOnDark
@@ -82,8 +82,9 @@ const MainLayout: FC<Props> = ({ children }) => {
         <Toolbar
           sx={{
             minHeight: { xs: layoutShell.headerMobile, md: layoutShell.headerDesktop },
-            py: { xs: 1.25, md: 2 },
-            px: { xs: 2, md: 3 }
+            py: { xs: 1, md: 2 },
+            px: { xs: 1.5, sm: 2, md: 3 },
+            gap: { xs: 0.75, sm: 1 }
           }}
         >
           <Header />
@@ -95,7 +96,10 @@ const MainLayout: FC<Props> = ({ children }) => {
 
       {/* main content */}
       <MainContentStyled {...{ borderRadius, menuOrientation, open: drawerOpen!, theme }}>
-        <Container maxWidth={container ? 'lg' : false} {...(!container && { sx: { px: { xs: 0 } } })}>
+        <Container
+          maxWidth={container ? 'lg' : false}
+          sx={{ px: { xs: 0, sm: container ? 2 : 0 }, maxWidth: '100%', minWidth: 0 }}
+        >
           <Breadcrumbs />
           {dbError && (
             <Box sx={{ mb: 2 }}>

@@ -54,7 +54,10 @@ const StatusPill = ({ label, type = 'neutral', variant = 'solid', size = 'medium
         lineHeight: small ? '12px' : '16px',
         fontWeight: 500,
         whiteSpace: 'nowrap',
-        '& svg': { width: 12, height: 12 }
+        maxWidth: '100%',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        '& svg': { width: 12, height: 12, flexShrink: 0 }
       }}
     >
       {icon}

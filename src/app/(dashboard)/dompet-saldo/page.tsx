@@ -433,16 +433,16 @@ export default function DompetSaldoPage() {
                       </Box>
                     </Box>
 
-                    <Stack direction="row" spacing={1} onClick={(e) => e.stopPropagation()}>
+                    <Stack direction="row" spacing={1} onClick={(e) => e.stopPropagation()} flexWrap="wrap">
                       <Button
                         size="small"
                         variant="outlined"
                         color="secondary"
                         startIcon={<IconAdjust size={14} />}
                         onClick={() => openAdjustModal(wb)}
-                        sx={{ flex: 1 }}
+                        sx={{ flex: '1 1 130px', whiteSpace: 'nowrap' }}
                       >
-                        Sesuaikan Saldo
+                        Sesuaikan
                       </Button>
                       <Button
                         size="small"
@@ -451,7 +451,7 @@ export default function DompetSaldoPage() {
                         startIcon={<IconTransfer size={14} />}
                         onClick={() => openTransferModal(wb.wallet)}
                         disabled={activeWallets.length < 2}
-                        sx={{ flex: 1 }}
+                        sx={{ flex: '1 1 100px', whiteSpace: 'nowrap' }}
                       >
                         Transfer
                       </Button>
@@ -492,9 +492,9 @@ export default function DompetSaldoPage() {
                       sx={{
                         display: 'flex',
                         justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 1.5,
-                        px: 2,
+                        alignItems: 'flex-start',
+                        gap: 1.25,
+                        px: { xs: 1.5, sm: 2 },
                         py: 1.25,
                         borderBottom: '1px solid var(--color-black-400)',
                         '&:last-of-type': { borderBottom: 0 }

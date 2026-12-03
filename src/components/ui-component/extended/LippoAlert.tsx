@@ -56,6 +56,18 @@ export default function LippoAlert({
       icon={neutral ? <IconInfo aria-hidden size={14} /> : undefined}
       severity={neutral ? 'info' : severity}
       sx={[
+        {
+          flexWrap: { xs: 'wrap', sm: 'nowrap' },
+          '& .MuiAlert-message': { minWidth: 0, flex: '1 1 200px' },
+          '& .MuiAlert-action': {
+            pl: { xs: 0, sm: 2 },
+            pt: { xs: 1, sm: 0 },
+            mr: 0,
+            ml: { xs: '26px', sm: 'auto' },
+            width: { xs: 'calc(100% - 26px)', sm: 'auto' },
+            justifyContent: { xs: 'flex-start', sm: 'flex-end' }
+          }
+        },
         treatment === 'ghost' && { bgcolor: 'transparent', border: 0, p: 0, '&.MuiAlert-sizeSmall': { p: 0 } },
         ...(Array.isArray(sx) ? sx : [sx])
       ]}

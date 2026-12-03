@@ -105,7 +105,7 @@ export default function AccountPanel({ name = 'Keluarga ParadisaLand', role = 'A
   const withSettings = showSettings ?? full;
   const withHelp = showHelp ?? full;
   return (
-    <Box sx={{ ...panelSx, width: 300 }}>
+    <Box sx={{ ...panelSx, width: 300, maxWidth: 'calc(100vw - 24px)' }}>
       {/* Figma Account Panel 2310:40325/2310:40327: blok profil berpemisah bawah 1px (di dalam tinggi 80) */}
       <Stack direction="row" spacing={2} alignItems="center" sx={{ p: 2, boxShadow: 'inset 0 -1px 0 var(--lippo-panel-line, var(--color-black-400))' }}>
         <Box sx={{ position: 'relative', width: 48, height: 48, flexShrink: 0, borderRadius: '50%', bgcolor: 'var(--lippo-avatar-bg, var(--color-mahogany-600))', color: 'var(--lippo-avatar-text, var(--color-mahogany-300))', display: 'grid', placeItems: 'center', fontSize: '1rem' }}>
