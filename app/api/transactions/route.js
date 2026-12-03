@@ -18,24 +18,15 @@ function normalizeMonth(value) {
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
-    const month = normalizeMonth(searchParams.get('month'));
-
+    const scope = String(searchParams.get('scope') || '').trim();
     const db = await getDb();
-    const [txDocs, budgetDoc] = await Promise.all([
-      db
-        .collection('transactions')
-        .find({ month })
-        .sort({ date: -1, createdAt: -1 })
-        .toArray(),
-      db.collection('budgets').findOne({ month })
-    ]);
 
-    const transactions = txDocs.map((doc) => {
+    const mapTx = (doc) => {
       const role = normalizeRole(doc.role || doc.createdBy, 'Suami');
       return {
         id: doc._id.toString(),
-        date: doc.date,
-        month: doc.month,
+        date: doc.date || '',
+        month: doc.month || (doc.date ? String(doc.date).slice(0, 7) : ''),
         type: doc.type === 'income' ? 'income' : 'expense',
         category: doc.category || 'Lainnya',
         amount: Math.round(Number(doc.amount) || 0),
@@ -46,11 +37,44 @@ export async function GET(request) {
         recurringId: doc.recurringId || '',
         createdAt: doc.createdAt || ''
       };
-    });
+    };
+
+    if (scope === 'all') {
+      const limit = Math.min(200, Math.max(10, Number(searchParams.get('limit')) || 80));
+      const skip = Math.max(0, Number(searchParams.get('skip')) || 0);
+
+      const [docs, total] = await Promise.all([
+        db
+          .collection('transactions')
+          .find({})
+          .sort({ date: -1, createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .toArray(),
+        db.collection('transactions').countDocuments({})
+      ]);
+
+      const transactions = docs.map(mapTx);
+      return NextResponse.json({
+        transactions,
+        total,
+        hasMore: skip + transactions.length < total
+      });
+    }
+
+    const month = normalizeMonth(searchParams.get('month'));
+    const [txDocs, budgetDoc] = await Promise.all([
+      db
+        .collection('transactions')
+        .find({ month })
+        .sort({ date: -1, createdAt: -1 })
+        .toArray(),
+      db.collection('budgets').findOne({ month })
+    ]);
 
     return NextResponse.json({
       month,
-      transactions,
+      transactions: txDocs.map(mapTx),
       budgetLimit: budgetDoc ? Math.round(Number(budgetDoc.limit) || 0) : 0
     });
   } catch (err) {

@@ -26,13 +26,21 @@ export async function GET(request) {
       sixMonths.push(shiftMonth(month, -i));
     }
 
+    const FEED_LIMIT = 80;
     const db = await getDb();
-    const [txDocs, trendAgg, budgetDoc, recurringDocs, goalDocs] = await Promise.all([
+    const [txDocs, feedDocs, feedTotal, trendAgg, budgetDoc, recurringDocs, goalDocs] = await Promise.all([
       db
         .collection('transactions')
         .find({ month })
         .sort({ date: -1, createdAt: -1 })
         .toArray(),
+      db
+        .collection('transactions')
+        .find({})
+        .sort({ date: -1, createdAt: -1 })
+        .limit(FEED_LIMIT)
+        .toArray(),
+      db.collection('transactions').countDocuments({}),
       db
         .collection('transactions')
         .aggregate([
@@ -50,12 +58,12 @@ export async function GET(request) {
       db.collection('goals').find({}).sort({ createdAt: -1 }).toArray()
     ]);
 
-    const transactions = txDocs.map((doc) => {
+    const mapTx = (doc) => {
       const role = normalizeRole(doc.role || doc.createdBy, 'Suami');
       return {
         id: doc._id.toString(),
         date: doc.date || '',
-        month: doc.month || month,
+        month: doc.month || (doc.date ? String(doc.date).slice(0, 7) : month),
         type: doc.type === 'income' ? 'income' : 'expense',
         category: doc.category || 'Lainnya',
         amount: Math.round(Number(doc.amount) || 0),
@@ -66,7 +74,10 @@ export async function GET(request) {
         recurringId: doc.recurringId || '',
         createdAt: doc.createdAt || ''
       };
-    });
+    };
+
+    const transactions = txDocs.map(mapTx);
+    const feedTransactions = feedDocs.map(mapTx);
 
     const trendMap = {};
     sixMonths.forEach((m) => {
@@ -126,6 +137,9 @@ export async function GET(request) {
     return NextResponse.json({
       month,
       transactions,
+      feedTransactions,
+      feedTotal,
+      feedHasMore: feedTransactions.length < feedTotal,
       budgetLimit: budgetDoc ? Math.round(Number(budgetDoc.limit) || 0) : 0,
       categoryLimits,
       prevMonthSummary,

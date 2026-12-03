@@ -10,11 +10,13 @@ import {
   formatDateDisplay,
   formatNumericInput,
   formatRupiah,
+  getMonthFullLabel,
   getRoleMeta,
   getTodayDate,
   getTodayMonth,
   normalizeRole,
   normalizeWallet,
+  parseDateParts,
   parseNumericInput,
   shiftMonth
 } from '@/lib/constants';
@@ -33,7 +35,12 @@ export default function HomePage() {
   const [month, setMonth] = useState(() => getTodayMonth());
 
   // Data dari MongoDB
-  const [transactions, setTransactions] = useState([]);
+  const [transactions, setTransactions] = useState([]); // khusus bulan terpilih (untuk KPI, analitik, budget)
+  const [feedTransactions, setFeedTransactions] = useState([]); // lintas bulan untuk scroll fleksibel
+  const [feedTotal, setFeedTotal] = useState(0);
+  const [feedHasMore, setFeedHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [historyScope, setHistoryScope] = useState('all'); // 'all' (scroll lintas bulan) | 'month' (hanya bulan terpilih)
   const [budgetLimit, setBudgetLimit] = useState(0);
   const [categoryLimits, setCategoryLimits] = useState({});
   const [prevMonthSummary, setPrevMonthSummary] = useState({ income: 0, expense: 0, balance: 0 });
@@ -69,9 +76,11 @@ export default function HomePage() {
   const [filterWallet, setFilterWallet] = useState('all');
   const [filterSearch, setFilterSearch] = useState('');
 
-  // Toast
+  // Toast & Refs
   const [toast, setToast] = useState(null);
   const toastTimerRef = useRef(null);
+  const feedScrollRef = useRef(null);
+  const loadMoreRef = useRef(null);
 
   const showToast = useCallback((message, isError = false) => {
     setToast({ message, isError });
@@ -106,6 +115,9 @@ export default function HomePage() {
       if (!res.ok) throw new Error(data.error || 'Gagal memuat data.');
 
       setTransactions(Array.isArray(data.transactions) ? data.transactions : []);
+      setFeedTransactions(Array.isArray(data.feedTransactions) ? data.feedTransactions : []);
+      setFeedTotal(Number(data.feedTotal || 0));
+      setFeedHasMore(Boolean(data.feedHasMore));
       setBudgetLimit(Number(data.budgetLimit || 0));
       setCategoryLimits(data.categoryLimits || {});
       setPrevMonthSummary(data.prevMonthSummary || { income: 0, expense: 0, balance: 0 });
@@ -355,19 +367,83 @@ export default function HomePage() {
     };
   }, [transactions, month, categoryLimits, recurring]);
 
+  const loadMoreFeed = useCallback(async () => {
+    if (loadingMore || !feedHasMore || historyScope !== 'all') return;
+    setLoadingMore(true);
+    try {
+      const res = await fetch(
+        `/api/transactions?scope=all&skip=${feedTransactions.length}&limit=80`,
+        { cache: 'no-store' }
+      );
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal memuat transaksi lainnya.');
+      const nextItems = Array.isArray(data.transactions) ? data.transactions : [];
+      setFeedTransactions((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        const merged = [...prev];
+        nextItems.forEach((item) => {
+          if (!seen.has(item.id)) merged.push(item);
+        });
+        return merged;
+      });
+      setFeedTotal(Number(data.total || 0));
+      setFeedHasMore(Boolean(data.hasMore));
+    } catch (err) {
+      showToast(err.message || 'Gagal memuat transaksi lebih lama.', true);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, feedHasMore, historyScope, feedTransactions.length, showToast]);
+
+  // Auto-load saat scroll mendekati bagian bawah daftar lintas bulan
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    if (!sentinel || historyScope !== 'all' || !feedHasMore) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0] && entries[0].isIntersecting) {
+          loadMoreFeed();
+        }
+      },
+      { root: feedScrollRef.current, rootMargin: '120px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [historyScope, feedHasMore, loadMoreFeed]);
+
+  const historySource = historyScope === 'all' ? feedTransactions : transactions;
+
   const filteredTransactions = useMemo(() => {
     const kw = filterSearch.trim().toLowerCase();
-    return transactions.filter((tx) => {
+    return historySource.filter((tx) => {
       if (filterType !== 'all' && tx.type !== filterType) return false;
       if (filterRole !== 'all' && tx.role !== filterRole) return false;
       if (filterWallet !== 'all' && tx.wallet !== filterWallet) return false;
       if (kw) {
-        const hay = `${tx.category} ${tx.note || ''} ${tx.date} ${tx.role} ${tx.wallet}`.toLowerCase();
+        const hay = `${tx.category} ${tx.note || ''} ${tx.date} ${tx.role} ${tx.wallet} ${getMonthFullLabel(tx.month)}`.toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
     });
-  }, [transactions, filterType, filterRole, filterWallet, filterSearch]);
+  }, [historySource, filterType, filterRole, filterWallet, filterSearch]);
+
+  const groupedHistory = useMemo(() => {
+    const groups = [];
+    const byMonth = new Map();
+    filteredTransactions.forEach((tx) => {
+      const mKey = tx.month || (tx.date ? tx.date.slice(0, 7) : 'Lainnya');
+      if (!byMonth.has(mKey)) {
+        const g = { month: mKey, label: getMonthFullLabel(mKey), items: [], income: 0, expense: 0 };
+        byMonth.set(mKey, g);
+        groups.push(g);
+      }
+      const g = byMonth.get(mKey);
+      g.items.push(tx);
+      if (tx.type === 'income') g.income += tx.amount;
+      else g.expense += tx.amount;
+    });
+    return groups;
+  }, [filteredTransactions]);
 
   const budgetPct = budgetLimit > 0 ? Math.round((metrics.expense / budgetLimit) * 100) : 0;
   const budgetRemaining = budgetLimit - metrics.expense;
@@ -825,150 +901,223 @@ export default function HomePage() {
                 </section>
               </div>
 
-              {/* Riwayat Transaksi */}
-              <section className="card">
-                <div className="card-header">
-                  <div>
-                    <h2>Riwayat Transaksi</h2>
-                    <span className="muted small-text">
-                      Menampilkan {filteredTransactions.length} dari {transactions.length} transaksi
-                    </span>
+              {/* Riwayat Transaksi (Scroll Fleksibel Lintas Bulan) */}
+              <section className="card history-feed-card">
+                <div className="history-card-top">
+                  <div className="card-header">
+                    <div>
+                      <h2>Riwayat Transaksi</h2>
+                      <span className="muted small-text">
+                        {historyScope === 'all'
+                          ? `Semua bulan (${filteredTransactions.length} dari ${feedTotal || feedTransactions.length} transaksi) • scroll ke bawah`
+                          : `${getMonthFullLabel(month)} (${filteredTransactions.length} dari ${transactions.length} transaksi)`}
+                      </span>
+                    </div>
+                    <div className="history-actions">
+                      <div className="scope-switch" role="group" aria-label="Cakupan riwayat transaksi">
+                        <button
+                          type="button"
+                          className={`scope-btn ${historyScope === 'all' ? 'active' : ''}`}
+                          onClick={() => setHistoryScope('all')}
+                        >
+                          Semua Bulan
+                        </button>
+                        <button
+                          type="button"
+                          className={`scope-btn ${historyScope === 'month' ? 'active' : ''}`}
+                          onClick={() => setHistoryScope('month')}
+                        >
+                          Bulan Dipilih
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => fetchDashboard(month)}
+                        disabled={loading}
+                      >
+                        Refresh
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={handleExportExcel}
+                        disabled={exporting}
+                      >
+                        {exporting ? 'Menyiapkan...' : 'Export Excel'}
+                      </button>
+                    </div>
                   </div>
-                  <div className="history-actions">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => fetchDashboard(month)}
-                      disabled={loading}
+
+                  {/* Filter Multi-Dimensi */}
+                  <div className="filter-grid">
+                    <select
+                      value={filterRole}
+                      onChange={(e) => setFilterRole(e.target.value)}
+                      aria-label="Filter role anggota"
                     >
-                      Refresh
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={handleExportExcel}
-                      disabled={exporting}
+                      <option value="all">Semua Role</option>
+                      {ROLES.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+
+                    <select
+                      value={filterType}
+                      onChange={(e) => setFilterType(e.target.value)}
+                      aria-label="Filter tipe transaksi"
                     >
-                      {exporting ? 'Menyiapkan...' : 'Export Excel'}
-                    </button>
+                      <option value="all">Semua Tipe</option>
+                      <option value="expense">Pengeluaran</option>
+                      <option value="income">Pemasukan</option>
+                    </select>
+
+                    <select
+                      value={filterWallet}
+                      onChange={(e) => setFilterWallet(e.target.value)}
+                      aria-label="Filter dompet"
+                    >
+                      <option value="all">Semua Dompet</option>
+                      {WALLETS.map((w) => (
+                        <option key={w} value={w}>
+                          {w}
+                        </option>
+                      ))}
+                    </select>
+
+                    <input
+                      type="search"
+                      value={filterSearch}
+                      onChange={(e) => setFilterSearch(e.target.value)}
+                      placeholder="Cari catatan, kategori, bulan..."
+                      aria-label="Cari transaksi"
+                    />
                   </div>
                 </div>
 
-                {/* Filter Multi-Dimensi */}
-                <div className="filter-grid">
-                  <select
-                    value={filterRole}
-                    onChange={(e) => setFilterRole(e.target.value)}
-                    aria-label="Filter role anggota"
-                  >
-                    <option value="all">Semua Role</option>
-                    {ROLES.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.label}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={filterType}
-                    onChange={(e) => setFilterType(e.target.value)}
-                    aria-label="Filter tipe transaksi"
-                  >
-                    <option value="all">Semua Tipe</option>
-                    <option value="expense">Pengeluaran</option>
-                    <option value="income">Pemasukan</option>
-                  </select>
-
-                  <select
-                    value={filterWallet}
-                    onChange={(e) => setFilterWallet(e.target.value)}
-                    aria-label="Filter dompet"
-                  >
-                    <option value="all">Semua Dompet</option>
-                    {WALLETS.map((w) => (
-                      <option key={w} value={w}>
-                        {w}
-                      </option>
-                    ))}
-                  </select>
-
-                  <input
-                    type="search"
-                    value={filterSearch}
-                    onChange={(e) => setFilterSearch(e.target.value)}
-                    placeholder="Cari catatan / kategori..."
-                    aria-label="Cari transaksi"
-                  />
-                </div>
-
-                {filteredTransactions.length === 0 ? (
+                {groupedHistory.length === 0 ? (
                   <p className="empty-text">
                     {loading
                       ? 'Memuat transaksi...'
-                      : transactions.length > 0
+                      : historySource.length > 0
                         ? 'Tidak ada transaksi yang cocok dengan filter.'
-                        : 'Belum ada transaksi untuk bulan ini.'}
+                        : historyScope === 'all'
+                          ? 'Belum ada transaksi tersimpan.'
+                          : `Belum ada transaksi di ${getMonthFullLabel(month)}.`}
                   </p>
                 ) : (
-                  <ul className="tx-list" aria-live="polite">
-                    {filteredTransactions.map((tx) => {
-                      const roleMeta = getRoleMeta(tx.role);
+                  <div className="tx-feed-scroll" ref={feedScrollRef} aria-live="polite">
+                    {groupedHistory.map((group) => {
+                      const isActiveMonth = group.month === month;
                       return (
-                        <li className="tx-item" key={tx.id}>
-                          <div className="tx-main">
-                            <div className="tx-top">
-                              <span
-                                className="role-pill tiny"
-                                style={{
-                                  background: roleMeta.soft,
-                                  color: roleMeta.color,
-                                  borderColor: roleMeta.border
-                                }}
-                              >
-                                {roleMeta.label}
-                              </span>
-                              <span className={`tx-badge ${tx.type}`}>{tx.category}</span>
-                              <span className="tx-note">
-                                {tx.note || (tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran')}
-                              </span>
-                            </div>
-                            <div className="tx-meta">
-                              <span>{formatDateDisplay(tx.date)}</span>
-                              <span>•</span>
-                              <span>{tx.wallet}</span>
+                        <div className="month-group" key={group.month}>
+                          <div className={`month-section-header ${isActiveMonth ? 'active-month' : ''}`}>
+                            <button
+                              type="button"
+                              className="month-section-title-btn"
+                              onClick={() => {
+                                if (/^\d{4}-\d{2}$/.test(group.month)) {
+                                  handleMonthChange(group.month);
+                                }
+                              }}
+                              title="Klik untuk melihat ringkasan KPI bulan ini di atas"
+                            >
+                              <span>{group.label}</span>
+                              {isActiveMonth && <span className="month-active-dot">Ringkasan Aktif</span>}
+                            </button>
+                            <div className="month-section-totals">
+                              {group.income > 0 && (
+                                <span className="text-income">+{formatCompactRupiah(group.income)}</span>
+                              )}
+                              {group.expense > 0 && (
+                                <span className="text-expense">-{formatCompactRupiah(group.expense)}</span>
+                              )}
                             </div>
                           </div>
 
-                          <div className="tx-right">
-                            <span
-                              className={`tx-amount ${
-                                tx.type === 'income' ? 'text-income' : 'text-expense'
-                              }`}
-                            >
-                              {tx.type === 'income' ? '+ ' : '- '}
-                              {formatRupiah(tx.amount)}
-                            </span>
-                            <div className="tx-actions">
-                              <button
-                                type="button"
-                                className="tx-action-btn edit"
-                                onClick={() => setEditingTx(tx)}
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="tx-action-btn delete"
-                                onClick={() => setDeletingTx(tx)}
-                              >
-                                Hapus
-                              </button>
-                            </div>
-                          </div>
-                        </li>
+                          <ul className="tx-bank-list">
+                            {group.items.map((tx) => {
+                              const roleMeta = getRoleMeta(tx.role);
+                              const dp = parseDateParts(tx.date);
+                              return (
+                                <li className="tx-bank-row" key={tx.id}>
+                                  <div className="tx-date-col" aria-label={formatDateDisplay(tx.date)}>
+                                    <span className="tx-date-day">{dp.day}</span>
+                                    <span className="tx-date-month">{dp.monthShort}</span>
+                                    <span className="tx-date-year">{dp.year}</span>
+                                  </div>
+
+                                  <div className="tx-bank-body">
+                                    <div className="tx-top">
+                                      <span
+                                        className="role-pill tiny"
+                                        style={{
+                                          background: roleMeta.soft,
+                                          color: roleMeta.color,
+                                          borderColor: roleMeta.border
+                                        }}
+                                      >
+                                        {roleMeta.label}
+                                      </span>
+                                      <span className={`tx-badge ${tx.type}`}>{tx.category}</span>
+                                    </div>
+
+                                    <div className="tx-bank-title">
+                                      {tx.note || (tx.type === 'income' ? 'Pemasukan' : 'Pengeluaran')}
+                                    </div>
+
+                                    <div className="tx-bank-sub">{tx.wallet}</div>
+
+                                    <div className="tx-bank-bottom">
+                                      <span
+                                        className={`tx-bank-amount ${
+                                          tx.type === 'income' ? 'text-income' : 'text-expense'
+                                        }`}
+                                      >
+                                        {tx.type === 'income' ? '+ ' : '- '}
+                                        {formatRupiah(tx.amount)}
+                                      </span>
+                                      <div className="tx-actions">
+                                        <button
+                                          type="button"
+                                          className="tx-action-btn edit"
+                                          onClick={() => setEditingTx(tx)}
+                                        >
+                                          Edit
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="tx-action-btn delete"
+                                          onClick={() => setDeletingTx(tx)}
+                                        >
+                                          Hapus
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
                       );
                     })}
-                  </ul>
+
+                    {historyScope === 'all' && feedHasMore && (
+                      <div className="feed-load-more" ref={loadMoreRef}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          onClick={loadMoreFeed}
+                          disabled={loadingMore}
+                        >
+                          {loadingMore ? 'Memuat transaksi lebih lama...' : 'Muat Transaksi Lebih Lama'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </section>
             </div>
