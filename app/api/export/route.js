@@ -1,7 +1,15 @@
 import { NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import { getDb } from '@/lib/mongodb';
-import { CATEGORIES, ROLES, WALLETS, normalizeRole, normalizeWallet } from '@/lib/constants';
+import {
+  CATEGORIES,
+  ROLES,
+  WALLETS,
+  getCycleDateRange,
+  normalizeCycleStartDay,
+  normalizeRole,
+  normalizeWallet
+} from '@/lib/constants';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -49,8 +57,16 @@ export async function GET(request) {
       [startDate, endDate] = [endDate, startDate];
     }
 
-    let txFilter = { month };
-    let periodTitle = `Bulan ${month}`;
+    const db = await getDb();
+    const settingsDoc = await db.collection('settings').findOne({ key: 'app_settings' });
+    const cycleStartDay = normalizeCycleStartDay(settingsDoc ? settingsDoc.cycleStartDay : 1);
+    const cycleRange = getCycleDateRange(month, cycleStartDay);
+
+    let txFilter = { date: { $gte: cycleRange.startDate, $lte: cycleRange.endDate } };
+    let periodTitle =
+      cycleStartDay === 1
+        ? `Bulan ${month}`
+        : `Bulan ${month} (${cycleRange.startDate} s/d ${cycleRange.endDate})`;
     let fileSuffix = month;
 
     if (rangeMode === 'all') {
@@ -63,7 +79,6 @@ export async function GET(request) {
       fileSuffix = `${startDate}_sd_${endDate}`;
     }
 
-    const db = await getDb();
     const [txDocs, budgetDoc, goalDocs] = await Promise.all([
       db
         .collection('transactions')

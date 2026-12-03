@@ -11,11 +11,14 @@ import {
   formatDateDisplay,
   formatNumericInput,
   formatRupiah,
+  getCurrentCycleMonth,
+  getCycleDateRange,
   getMonthDateRange,
   getMonthFullLabel,
   getRoleMeta,
   getTodayDate,
   getTodayMonth,
+  normalizeCycleStartDay,
   normalizeRole,
   normalizeWallet,
   parseDateParts,
@@ -26,6 +29,7 @@ import {
 import EditTransactionModal from './components/EditTransactionModal';
 import ConfirmModal from './components/ConfirmModal';
 import BudgetTargetModal from './components/BudgetTargetModal';
+import SettingsModal from './components/SettingsModal';
 import ChartsView from './components/ChartsView';
 import CategoryBudgetView from './components/CategoryBudgetView';
 import RecurringAndGoalsView from './components/RecurringAndGoalsView';
@@ -36,10 +40,12 @@ const WALLET_STORAGE_KEY = 'paradisa_active_wallet_v2';
 export default function HomePage() {
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'analytics' | 'budgets' | 'planning'
   const [month, setMonth] = useState(() => getTodayMonth());
+  const [cycleStartDay, setCycleStartDay] = useState(1);
   const [rangeMode, setRangeMode] = useState('month'); // 'month' | 'custom' | 'all'
   const [activePreset, setActivePreset] = useState('month'); // 'month' | '7d' | '30d' | 'all' | 'custom'
   const [rangeStart, setRangeStart] = useState(() => getMonthDateRange(getTodayMonth()).startDate);
   const [rangeEnd, setRangeEnd] = useState(() => getMonthDateRange(getTodayMonth()).endDate);
+  const hasUserPickedMonthRef = useRef(false);
 
   // Data dari MongoDB
   const [transactions, setTransactions] = useState([]); // sesuai periode ringkasan (bulan / rentang tanggal / semua)
@@ -72,10 +78,11 @@ export default function HomePage() {
   const [date, setDate] = useState(() => getTodayDate());
   const [note, setNote] = useState('');
 
-  // Modal Edit, Hapus, & Target Budget
+  // Modal Edit, Hapus, Target Budget, & Pengaturan Awal Bulan
   const [editingTx, setEditingTx] = useState(null);
   const [deletingTx, setDeletingTx] = useState(null);
   const [showBudgetModal, setShowBudgetModal] = useState(false);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [exporting, setExporting] = useState(false);
 
   // Filter riwayat transaksi
@@ -124,9 +131,11 @@ export default function HomePage() {
       const targetEnd = opts.endDate ?? rangeEnd;
 
       const params = new URLSearchParams({
-        month: targetMonth,
         rangeMode: targetMode
       });
+      if (hasUserPickedMonthRef.current || opts.month) {
+        params.set('month', targetMonth);
+      }
       if (targetMode === 'custom' && targetStart && targetEnd) {
         params.set('startDate', targetStart);
         params.set('endDate', targetEnd);
@@ -139,6 +148,16 @@ export default function HomePage() {
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Gagal memuat data.');
+
+        const serverCycleDay = normalizeCycleStartDay(data.cycleStartDay);
+        setCycleStartDay(serverCycleDay);
+        if (data.month && data.month !== month && !hasUserPickedMonthRef.current) {
+          setMonth(data.month);
+        }
+        if (targetMode === 'month' && data.cycleRange) {
+          setRangeStart(data.cycleRange.startDate);
+          setRangeEnd(data.cycleRange.endDate);
+        }
 
         setTransactions(Array.isArray(data.transactions) ? data.transactions : []);
         setMonthTransactions(
@@ -222,24 +241,51 @@ export default function HomePage() {
 
   function handleMonthChange(nextMonth) {
     if (!nextMonth) return;
+    hasUserPickedMonthRef.current = true;
     setMonth(nextMonth);
     setRangeMode('month');
     setActivePreset('month');
-    const mr = getMonthDateRange(nextMonth);
-    setRangeStart(mr.startDate);
-    setRangeEnd(mr.endDate);
+    const cr = getCycleDateRange(nextMonth, cycleStartDay);
+    setRangeStart(cr.startDate);
+    setRangeEnd(cr.endDate);
     const today = getTodayDate();
-    setDate(today.slice(0, 7) === nextMonth ? today : `${nextMonth}-01`);
+    setDate(today >= cr.startDate && today <= cr.endDate ? today : cr.startDate);
+  }
+
+  async function handleSaveCycleStartDay(newDay) {
+    const cleanDay = normalizeCycleStartDay(newDay);
+    const res = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cycleStartDay: cleanDay, updatedBy: activeRole })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal menyimpan pengaturan awal bulan.');
+
+    const nextActiveMonth = getCurrentCycleMonth(cleanDay);
+    const nextRange = getCycleDateRange(nextActiveMonth, cleanDay);
+    hasUserPickedMonthRef.current = true;
+    setCycleStartDay(cleanDay);
+    setMonth(nextActiveMonth);
+    setRangeMode('month');
+    setActivePreset('month');
+    setRangeStart(nextRange.startDate);
+    setRangeEnd(nextRange.endDate);
+    await fetchDashboard(
+      { month: nextActiveMonth, rangeMode: 'month', startDate: nextRange.startDate, endDate: nextRange.endDate },
+      true
+    );
+    showToast(`Awal bulan diatur ke tanggal ${cleanDay} (${formatDateDisplay(nextRange.startDate)} – ${formatDateDisplay(nextRange.endDate)}).`);
   }
 
   function handleSelectPeriodPreset(preset) {
     setActivePreset(preset);
     const today = getTodayDate();
     if (preset === 'month') {
-      const mr = getMonthDateRange(month);
+      const cr = getCycleDateRange(month, cycleStartDay);
       setRangeMode('month');
-      setRangeStart(mr.startDate);
-      setRangeEnd(mr.endDate);
+      setRangeStart(cr.startDate);
+      setRangeEnd(cr.endDate);
       return;
     }
     if (preset === '7d') {
@@ -412,13 +458,21 @@ export default function HomePage() {
 
   /* ==================== COMPUTED METRICS ==================== */
 
+  const cycleRange = useMemo(
+    () => getCycleDateRange(month, cycleStartDay),
+    [month, cycleStartDay]
+  );
+
   const periodLabel = useMemo(() => {
     if (rangeMode === 'all') return 'Semua Waktu';
     if (rangeMode === 'custom' && rangeStart && rangeEnd) {
       return `${formatDateDisplay(rangeStart)} – ${formatDateDisplay(rangeEnd)}`;
     }
+    if (cycleStartDay > 1) {
+      return `${getMonthFullLabel(month)} (${formatDateDisplay(cycleRange.startDate)} – ${formatDateDisplay(cycleRange.endDate)})`;
+    }
     return getMonthFullLabel(month);
-  }, [rangeMode, rangeStart, rangeEnd, month]);
+  }, [rangeMode, rangeStart, rangeEnd, month, cycleStartDay, cycleRange]);
 
   const metrics = useMemo(() => {
     let income = 0;
@@ -448,17 +502,20 @@ export default function HomePage() {
     });
 
     const todayStr = getTodayDate();
-    const [y, m] = month.split('-').map(Number);
-    const daysInMonth = new Date(y, m, 0).getDate();
-    const isCurrentMonth = rangeMode === 'month' && month === getTodayMonth();
+    const isCurrentMonth =
+      rangeMode === 'month' && todayStr >= cycleRange.startDate && todayStr <= cycleRange.endDate;
 
-    let elapsedDays = daysInMonth;
-    let totalRangeDays = daysInMonth;
+    let totalRangeDays = countDaysInclusive(cycleRange.startDate, cycleRange.endDate);
+    let elapsedDays = totalRangeDays;
     let remainingDays = 0;
 
     if (rangeMode === 'month') {
-      elapsedDays = isCurrentMonth ? Math.max(1, new Date().getDate()) : daysInMonth;
-      remainingDays = isCurrentMonth ? Math.max(1, daysInMonth - elapsedDays + 1) : 0;
+      elapsedDays = isCurrentMonth
+        ? countDaysInclusive(cycleRange.startDate, todayStr)
+        : totalRangeDays;
+      remainingDays = isCurrentMonth
+        ? countDaysInclusive(todayStr, cycleRange.endDate)
+        : 0;
     } else if (rangeMode === 'custom' && rangeStart && rangeEnd) {
       totalRangeDays = countDaysInclusive(rangeStart, rangeEnd);
       const effectiveEnd = rangeEnd > todayStr && rangeStart <= todayStr ? todayStr : rangeEnd;
@@ -471,7 +528,7 @@ export default function HomePage() {
     }
 
     const avgDailyExpense = Math.round(expense / Math.max(1, elapsedDays));
-    const projectedExpense = isCurrentMonth ? avgDailyExpense * daysInMonth : expense;
+    const projectedExpense = isCurrentMonth ? avgDailyExpense * totalRangeDays : expense;
 
     const overBudgetCats = Object.entries(categoryLimits)
       .filter(([cat, lim]) => lim > 0 && (byCatMonth[cat] || 0) > lim)
@@ -494,7 +551,7 @@ export default function HomePage() {
       overBudgetCats,
       pendingRecurringCount
     };
-  }, [transactions, monthTransactions, month, rangeMode, rangeStart, rangeEnd, categoryLimits, recurring]);
+  }, [transactions, monthTransactions, month, rangeMode, rangeStart, rangeEnd, cycleRange, categoryLimits, recurring]);
 
   const loadMoreFeed = useCallback(async () => {
     if (loadingMore || !feedHasMore || historyScope !== 'all') return;
@@ -667,15 +724,28 @@ export default function HomePage() {
               </button>
             </div>
 
-            {month !== getTodayMonth() && (
+            {month !== getCurrentCycleMonth(cycleStartDay) && (
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={() => handleMonthChange(getTodayMonth())}
+                onClick={() => handleMonthChange(getCurrentCycleMonth(cycleStartDay))}
               >
                 Bulan Ini
               </button>
             )}
+
+            <button
+              type="button"
+              className={`btn btn-secondary btn-sm settings-btn ${cycleStartDay > 1 ? 'custom-cycle' : ''}`}
+              onClick={() => setShowSettingsModal(true)}
+              title="Atur tanggal mulai siklus bulanan (mis. tanggal gajian)"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+              <span>Awal Tgl {cycleStartDay}</span>
+            </button>
           </div>
         </div>
 
@@ -749,6 +819,7 @@ export default function HomePage() {
                     onClick={() => handleSelectPeriodPreset('month')}
                   >
                     {getMonthFullLabel(month)}
+                    {cycleStartDay > 1 ? ` (Tgl ${cycleStartDay})` : ''}
                   </button>
                   <button
                     type="button"
@@ -1403,6 +1474,15 @@ export default function HomePage() {
           currentLimit={budgetLimit}
           onSave={handleSaveBudgetLimit}
           onClose={() => setShowBudgetModal(false)}
+        />
+      )}
+
+      {/* Modal Pengaturan Awal Bulan / Siklus Gajian */}
+      {showSettingsModal && (
+        <SettingsModal
+          currentStartDay={cycleStartDay}
+          onSave={handleSaveCycleStartDay}
+          onClose={() => setShowSettingsModal(false)}
         />
       )}
 

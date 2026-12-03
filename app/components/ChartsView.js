@@ -53,7 +53,7 @@ export default function ChartsView({ month, rangeMode, startDate, endDate, perio
     const days = [];
     let maxD = 0;
 
-    if (rangeMode === 'custom' && startDate && endDate && countDaysInclusive(startDate, endDate) <= 62) {
+    if ((rangeMode === 'custom' || rangeMode === 'month') && startDate && endDate && countDaysInclusive(startDate, endDate) <= 62) {
       const totalDays = countDaysInclusive(startDate, endDate);
       const multiMonth = startDate.slice(0, 7) !== endDate.slice(0, 7);
       for (let i = 0; i < totalDays; i++) {
@@ -197,7 +197,7 @@ export default function ChartsView({ month, rangeMode, startDate, endDate, perio
       <section className="card">
         <div className="card-header">
           <div>
-            <h2>Pengeluaran Harian ({rangeMode === 'custom' ? periodLabel : month})</h2>
+            <h2>Pengeluaran Harian ({periodLabel || month})</h2>
             <p className="muted small-text">Arahkan kursor / ketuk batang untuk melihat pengeluaran per tanggal.</p>
           </div>
           <span className="muted small-text">Puncak: {formatRupiah(maxDaily)}</span>

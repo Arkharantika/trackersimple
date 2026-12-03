@@ -2,7 +2,9 @@ import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/mongodb';
 import {
   countDaysInclusive,
-  getMonthDateRange,
+  getCycleDateRange,
+  getCycleMonthForDate,
+  normalizeCycleStartDay,
   normalizeRole,
   normalizeWallet,
   shiftDateDays,
@@ -11,15 +13,15 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-function getCurrentMonth() {
+function getJakartaToday() {
   const now = new Date();
   const jakarta = new Date(now.getTime() + 7 * 60 * 60 * 1000);
-  return jakarta.toISOString().slice(0, 7);
+  return jakarta.toISOString().slice(0, 10);
 }
 
 function normalizeMonth(value) {
   const str = String(value || '').trim();
-  return /^\d{4}-\d{2}$/.test(str) ? str : getCurrentMonth();
+  return /^\d{4}-\d{2}$/.test(str) ? str : '';
 }
 
 function normalizeDate(value) {
@@ -30,7 +32,16 @@ function normalizeDate(value) {
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
-    const month = normalizeMonth(searchParams.get('month'));
+    const db = await getDb();
+
+    // Ambil pengaturan siklus awal bulan dari MongoDB (dipakai bersama seluruh keluarga)
+    const settingsDoc = await db.collection('settings').findOne({ key: 'app_settings' });
+    const cycleStartDay = normalizeCycleStartDay(settingsDoc ? settingsDoc.cycleStartDay : 1);
+
+    const rawMonth = normalizeMonth(searchParams.get('month'));
+    const month = rawMonth || getCycleMonthForDate(getJakartaToday(), cycleStartDay);
+    const cycleRange = getCycleDateRange(month, cycleStartDay);
+
     const rawRangeMode = String(searchParams.get('rangeMode') || 'month').trim();
     const rangeMode = ['month', 'custom', 'all'].includes(rawRangeMode) ? rawRangeMode : 'month';
 
@@ -39,9 +50,8 @@ export async function GET(request) {
 
     if (rangeMode === 'custom') {
       if (!startDate || !endDate) {
-        const fallback = getMonthDateRange(month);
-        startDate = startDate || fallback.startDate;
-        endDate = endDate || fallback.endDate;
+        startDate = startDate || cycleRange.startDate;
+        endDate = endDate || cycleRange.endDate;
       }
       if (startDate > endDate) {
         const tmp = startDate;
@@ -49,9 +59,8 @@ export async function GET(request) {
         endDate = tmp;
       }
     } else if (rangeMode === 'month') {
-      const mr = getMonthDateRange(month);
-      startDate = mr.startDate;
-      endDate = mr.endDate;
+      startDate = cycleRange.startDate;
+      endDate = cycleRange.endDate;
     } else {
       startDate = '';
       endDate = '';
@@ -62,16 +71,17 @@ export async function GET(request) {
     for (let i = 5; i >= 0; i--) {
       sixMonths.push(shiftMonth(month, -i));
     }
+    const trendStart = getCycleDateRange(sixMonths[0], cycleStartDay).startDate;
+    const trendEnd = getCycleDateRange(sixMonths[sixMonths.length - 1], cycleStartDay).endDate;
 
     // Query transaksi sesuai periode ringkasan yang dipilih
-    let periodFilter = { month };
+    let periodFilter = { date: { $gte: cycleRange.startDate, $lte: cycleRange.endDate } };
     if (rangeMode === 'all') {
       periodFilter = {};
     } else if (rangeMode === 'custom') {
       periodFilter = { date: { $gte: startDate, $lte: endDate } };
     }
 
-    // Query pembanding periode sebelumnya (hanya jika custom; untuk mode 'month' diambil dari trendAgg)
     let prevCustomRange = null;
     if (rangeMode === 'custom') {
       const spanDays = countDaysInclusive(startDate, endDate);
@@ -81,14 +91,13 @@ export async function GET(request) {
     }
 
     const FEED_LIMIT = 80;
-    const db = await getDb();
     const [
       periodDocs,
-      monthDocs,
+      cycleDocs,
       prevCustomAgg,
       feedDocs,
       feedTotal,
-      trendAgg,
+      trendDocs,
       budgetDoc,
       recurringDocs,
       goalDocs
@@ -96,7 +105,11 @@ export async function GET(request) {
       db.collection('transactions').find(periodFilter).sort({ date: -1, createdAt: -1 }).toArray(),
       rangeMode === 'month'
         ? Promise.resolve(null)
-        : db.collection('transactions').find({ month }).sort({ date: -1, createdAt: -1 }).toArray(),
+        : db
+            .collection('transactions')
+            .find({ date: { $gte: cycleRange.startDate, $lte: cycleRange.endDate } })
+            .sort({ date: -1, createdAt: -1 })
+            .toArray(),
       prevCustomRange
         ? db
             .collection('transactions')
@@ -115,15 +128,10 @@ export async function GET(request) {
       db.collection('transactions').countDocuments({}),
       db
         .collection('transactions')
-        .aggregate([
-          { $match: { month: { $in: sixMonths } } },
-          {
-            $group: {
-              _id: { month: '$month', type: '$type' },
-              total: { $sum: '$amount' }
-            }
-          }
-        ])
+        .find(
+          { date: { $gte: trendStart, $lte: trendEnd } },
+          { projection: { date: 1, type: 1, amount: 1 } }
+        )
         .toArray(),
       db.collection('budgets').findOne({ month }),
       db.collection('recurring').find({}).sort({ dayOfMonth: 1, createdAt: 1 }).toArray(),
@@ -149,20 +157,20 @@ export async function GET(request) {
     };
 
     const transactions = periodDocs.map(mapTx);
-    const monthTransactions = rangeMode === 'month' ? transactions : (monthDocs || []).map(mapTx);
+    const monthTransactions = rangeMode === 'month' ? transactions : (cycleDocs || []).map(mapTx);
     const feedTransactions = feedDocs.map(mapTx);
 
+    // Hitung tren 6 bulan mengikuti siklus awal bulan (cycleStartDay)
     const trendMap = {};
     sixMonths.forEach((m) => {
       trendMap[m] = { month: m, income: 0, expense: 0, balance: 0 };
     });
-    trendAgg.forEach((row) => {
-      const m = row._id && row._id.month;
-      const t = row._id && row._id.type;
-      if (!trendMap[m]) return;
-      const val = Math.round(Number(row.total) || 0);
-      if (t === 'income') trendMap[m].income += val;
-      else trendMap[m].expense += val;
+    trendDocs.forEach((doc) => {
+      const cycleM = getCycleMonthForDate(doc.date, cycleStartDay);
+      if (!trendMap[cycleM]) return;
+      const val = Math.round(Number(doc.amount) || 0);
+      if (doc.type === 'income') trendMap[cycleM].income += val;
+      else trendMap[cycleM].expense += val;
     });
 
     const trend = sixMonths.map((m) => {
@@ -216,6 +224,8 @@ export async function GET(request) {
 
     return NextResponse.json({
       month,
+      cycleStartDay,
+      cycleRange,
       rangeMode,
       startDate,
       endDate,

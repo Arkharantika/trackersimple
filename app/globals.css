@@ -618,10 +618,17 @@ input:focus, select:focus {
   cursor: pointer;
 }
 
-.quick-chip:hover {
+.quick-chip:hover,
+.quick-chip.active-chip {
   border-color: var(--primary);
   color: var(--primary);
   background: #eef2ff;
+}
+
+.settings-btn.custom-cycle {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: var(--primary);
 }
 
 .quick-chip.clear {
