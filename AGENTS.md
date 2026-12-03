@@ -25,9 +25,13 @@ Dokumen ini adalah titik masuk utama (**single source of truth**) untuk AI codin
 
 ## 2. Aturan Wajib & Larangan Keras (Non-Negotiable)
 
-1. **TANPA Login Wall / AuthGuard**
-   - Aplikasi ini memang dirancang **tanpa login email/password** agar suami, istri, dan anak cukup membuka link Vercel dan langsung mencatat bersama.
-   - Jangan memasang `AuthGuard`, halaman login, atau tombol "Keluar / Logout" palsu di `AccountPanel`.
+1. **Sistem Login PIN 6 Digit & Hak Akses Berbasis Role**
+   - Aplikasi menggunakan autentikasi **PIN 6 digit** (`/login`) tanpa email/password agar tetap praktis untuk keluarga, dengan sesi disimpan pada `HttpOnly` signed cookie (`paradisa_session`, aktif 90 hari).
+   - PIN Admin default (`354313`) otomatis di-seed ke koleksi `users` jika belum ada akun Admin.
+   - Semua API Route (`/api/**` selain `/api/auth/*`) wajib memanggil `requireAuth()` atau `requireAdmin()` dari `src/lib/auth.js`.
+   - **Hak Akses:**
+     - **Member:** Dapat melihat seluruh transaksi keluarga, namun hanya bisa mengedit/menghapus transaksi yang dicatatnya sendiri (`canUserModifyTransaction`).
+     - **Admin:** Bebas mengedit/menghapus semua transaksi, mengelola **Manajemen User** (`/users`), dan mengelola **Master Data** (`/master-data`: Kategori, Sub-Kategori, Dompet).
 2. **DILARANG Pakai Popup Native Browser**
    - Jangan pernah menggunakan `window.confirm()`, `window.alert()`, atau `window.prompt()`.
    - Wajib gunakan:
@@ -112,24 +116,28 @@ paradisa-tracker/
 
 Jika Anda memodifikasi halaman atau API, pastikan seluruh fitur berikut tetap berfungsi penuh:
 
-1. **Role Anggota Keluarga (`Suami`, `Istri`, `Anak`)**:
-   - Switcher default perangkat di Header & AccountPanel (tersimpan di `localStorage` key `paradisa_active_role_v2`).
-   - Bisa dipilih ulang per transaksi saat input maupun edit.
-   - Ditampilkan sebagai `StatusPill`, bisa difilter di riwayat, dan dihitung di ringkasan & analitik per anggota.
-2. **Siklus Awal Bulan Kustom (`cycleStartDay` 1–31)**:
+1. **Login PIN 6 Digit & Manajemen User (`/users`, khusus Admin)**:
+   - Setiap user memiliki PIN 6 digit unik (disimpan terenkripsi dengan `scrypt` + `pinLookup` HMAC unik).
+   - Admin dapat menambah, mengedit role/warna badge, mereset PIN, menonaktifkan, dan menghapus user.
+   - Member dapat melihat semua transaksi keluarga, namun edit/hapus dibatasi pada transaksinya sendiri (Admin bebas semua).
+2. **Master Data (`/master-data`, khusus Admin)**:
+   - Kelola **Kategori Pengeluaran**, **Kategori Pemasukan**, **Sub-Kategori** (opsional per kategori), serta **Dompet / Sumber Dana** (dengan saldo awal).
+   - Rename kategori/dompet otomatis menyelaraskan data transaksi lama; hapus data yang sudah terpakai otomatis diarsipkan (`active: false`) agar histori aman.
+3. **Transfer Antar Dompet & Saldo Aktual Dompet**:
+   - Mendukung tipe transaksi `'transfer'` (`wallet` → `toWallet`), tidak menggelembungkan pemasukan/pengeluaran, dan menghitung saldo aktual kumulatif tiap dompet secara real-time.
+4. **Siklus Awal Bulan Kustom (`cycleStartDay` 1–31)**:
    - Disimpan di MongoDB koleksi `settings` (`key: 'app_settings'`) agar semua anggota keluarga melihat periode bulanan yang sama.
-   - Perhitungan dilakukan terpusat melalui `getCycleDateRange()` & `getCycleMonthForDate()` di `src/lib/constants.ts` (aman untuk Februari 28/29 hari tanpa celah atau tumpang tindih).
-3. **Filter Periode & Rentang Tanggal Bebas**:
-   - Default menampilkan siklus bulan berjalan (`rangeMode: 'month'`), dengan preset `7 Hari Terakhir`, `30 Hari Terakhir`, `Semua Waktu`, serta input bebas `Dari Tanggal` – `Sampai Tanggal` (`rangeMode: 'custom'`).
-4. **Riwayat Transaksi Fleksibel Lintas Bulan (Mobile-Banking Style)**:
-   - Default `Semua Bulan` menampilkan seluruh transaksi lintas bulan dengan sticky month header, kolom tanggal bertumpuk (`DD / MMM / YYYY`), dan infinite scroll (`IntersectionObserver` + `/api/transactions?scope=all`).
-   - Tersedia toggle ke `Sesuai Periode` + filter pencarian teks, Role, Tipe, dan Dompet.
-5. **Budget Total & Budget Amplop per Kategori**:
-   - Target total bulanan di halaman utama + target per kategori di `/budget-kategori`, dengan peringatan otomatis jika ada kategori over-budget.
-6. **Tagihan Rutin 1-Klik & Target Tabungan Keluarga**:
-   - Di `/rutin-tabungan`: simpan template rutin lalu catat ke bulan terpilih dengan 1 klik (menghindari duplikasi lewat `recurringId`), serta kelola target tabungan + modal `+ Nabung` (atomic `$inc` + opsi catat sebagai transaksi pengeluaran).
-7. **Export Excel 4-Sheet (`.xlsx`)**:
-   - Endpoint `GET /api/export` menghasilkan workbook 4 sheet (`Transaksi`, `Ringkasan`, `Budget Kategori`, `Target Tabungan`) yang mengikuti filter periode & `cycleStartDay`.
+   - Perhitungan dilakukan terpusat melalui `getCycleDateRange()`, `getCycleMonthForDate()`, dan `resolveRecurringDateInCycle()` di `src/lib/constants.ts`.
+5. **Filter Periode & Riwayat Transaksi Server-Side**:
+   - Default menampilkan siklus bulan berjalan (`rangeMode: 'month'`), preset `7 Hari Terakhir`, `30 Hari Terakhir`, `Semua Waktu`, serta rentang bebas `Dari` – `Sampai`.
+   - Riwayat mendukung filter teks, Role, Tipe (`Pengeluaran`, `Pemasukan`, `Transfer`), Dompet, Kategori, dan Sub-Kategori secara **server-side** di seluruh histori MongoDB ketika filter aktif pada mode `Semua Bulan`.
+6. **Budget Total, Budget Amplop Kategori & Salin Bulan Lalu**:
+   - Target total bulanan selalu dihitung dari pengeluaran siklus bulan terpilih (`metrics.monthExpense`), plus tombol **Salin dari Bulan Lalu** di `/budget-kategori`.
+7. **Tagihan Rutin 1-Klik, Edit Modal, & Target Tabungan Keluarga**:
+   - Di `/rutin-tabungan`: tambah, **edit**, hapus template rutin (mendukung sub-kategori dan tanggal akurat sesuai `cycleRange`), serta kelola & **edit** target tabungan + modal `+ Nabung` dengan pilihan dompet.
+8. **Export Excel 4-Sheet (`.xlsx`) & PWA**:
+   - Endpoint `GET /api/export` menyertakan kolom `Sub-Kategori`, baris `Transfer`, dan saldo aktual per dompet.
+   - Mendukung **PWA** (`src/app/manifest.ts`, `public/sw.js`, `public/icons/*`) untuk *Add to Home Screen* di HP.
 
 ---
 

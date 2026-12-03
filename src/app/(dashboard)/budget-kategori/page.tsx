@@ -6,7 +6,7 @@ import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
-import { FloppyDisk as IconSave } from '@phosphor-icons/react';
+import { Copy as IconCopy, FloppyDisk as IconSave } from '@phosphor-icons/react';
 
 import PageHeader from 'ui-component/extended/PageHeader';
 import { FormActions, FormSection, FormStack } from 'ui-component/extended/FormLayout';
@@ -15,26 +15,29 @@ import StatusPill from 'ui-component/extended/StatusPill';
 import { LippoLinearProgress } from 'ui-component/extended/LippoProgress';
 import { useTracker } from 'contexts/TrackerContext';
 import {
-  CATEGORIES,
   formatNumericInput,
   formatRupiah,
   getMonthFullLabel,
-  parseNumericInput
+  parseNumericInput,
+  shiftMonth
 } from 'lib/constants';
 
 export default function BudgetKategoriPage() {
-  const { month, monthTransactions, budgetLimit, categoryLimits, activeRole, fetchDashboard, notify } = useTracker();
+  const {
+    currentUser,
+    activeExpenseCategories,
+    month,
+    monthTransactions,
+    budgetLimit,
+    categoryLimits,
+    activeRole,
+    fetchDashboard,
+    notify
+  } = useTracker();
+
   const [draftLimits, setDraftLimits] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    const initial: Record<string, string> = {};
-    CATEGORIES.expense.forEach((cat) => {
-      const val = Number(categoryLimits?.[cat] || 0);
-      initial[cat] = val > 0 ? formatNumericInput(val) : '';
-    });
-    setDraftLimits(initial);
-  }, [categoryLimits, month]);
+  const [copying, setCopying] = useState(false);
 
   const spentByCategory = useMemo(() => {
     const map: Record<string, number> = {};
@@ -46,9 +49,67 @@ export default function BudgetKategoriPage() {
     return map;
   }, [monthTransactions]);
 
+  // Gabungkan kategori aktif dari Master Data + kategori lama yang masih punya limit/pengeluaran di siklus ini
+  const budgetCategories = useMemo(() => {
+    const names = activeExpenseCategories.map((c) => c.name);
+    const set = new Set(names);
+    Object.keys(categoryLimits || {}).forEach((k) => {
+      if (!set.has(k)) {
+        set.add(k);
+        names.push(k);
+      }
+    });
+    Object.keys(spentByCategory).forEach((k) => {
+      if (!set.has(k)) {
+        set.add(k);
+        names.push(k);
+      }
+    });
+    return names;
+  }, [activeExpenseCategories, categoryLimits, spentByCategory]);
+
+  useEffect(() => {
+    const initial: Record<string, string> = {};
+    budgetCategories.forEach((cat) => {
+      const val = Number(categoryLimits?.[cat] || 0);
+      initial[cat] = val > 0 ? formatNumericInput(val) : '';
+    });
+    setDraftLimits(initial);
+  }, [categoryLimits, month, budgetCategories]);
+
   const totalAllocated = useMemo(() => {
     return Object.values(draftLimits).reduce((acc, v) => acc + parseNumericInput(v), 0);
   }, [draftLimits]);
+
+  const prevMonth = shiftMonth(month, -1);
+
+  async function handleCopyFromPrevMonth() {
+    if (copying) return;
+    setCopying(true);
+    try {
+      const res = await fetch('/api/budget', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          month,
+          copyFromMonth: prevMonth,
+          updatedBy: currentUser?.name || activeRole
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal menyalin budget bulan lalu.');
+      await fetchDashboard({}, true);
+      notify(
+        `Target & amplop kategori dari ${getMonthFullLabel(prevMonth)} berhasil disalin ke ${getMonthFullLabel(month)}.`,
+        'success',
+        'Budget Disalin'
+      );
+    } catch (err: any) {
+      notify(err?.message || 'Gagal menyalin budget bulan lalu.', 'warning');
+    } finally {
+      setCopying(false);
+    }
+  }
 
   async function handleSaveAll(e: React.FormEvent) {
     e.preventDefault();
@@ -68,7 +129,7 @@ export default function BudgetKategoriPage() {
         body: JSON.stringify({
           month,
           categoryLimits: cleanMap,
-          updatedBy: activeRole
+          updatedBy: currentUser?.name || activeRole
         })
       });
       const data = await res.json();
@@ -91,13 +152,25 @@ export default function BudgetKategoriPage() {
           label: `Total Alokasi: ${formatRupiah(totalAllocated)}${budgetLimit > 0 ? ` / ${formatRupiah(budgetLimit)}` : ''}`,
           type: budgetLimit > 0 && totalAllocated > budgetLimit ? 'waiting' : 'additional'
         }}
+        actions={
+          <Button
+            size="small"
+            variant="outlined"
+            color="secondary"
+            startIcon={copying ? <CircularProgress size={14} color="inherit" /> : <IconCopy size={15} />}
+            onClick={handleCopyFromPrevMonth}
+            disabled={copying}
+          >
+            {copying ? 'Menyalin...' : `Salin dari ${getMonthFullLabel(prevMonth)}`}
+          </Button>
+        }
       />
 
       <Box component="form" onSubmit={handleSaveAll}>
         <FormStack>
           <FormSection
             title="Amplop Anggaran Pengeluaran"
-            subtitle="Kosongkan nominal jika kategori tidak dibatasi. Progress dihitung otomatis dari transaksi siklus berjalan."
+            subtitle="Daftar kategori mengikuti Master Data. Kosongkan nominal jika kategori tidak dibatasi."
           >
             <Box
               sx={{
@@ -106,7 +179,7 @@ export default function BudgetKategoriPage() {
                 gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }
               }}
             >
-              {CATEGORIES.expense.map((cat) => {
+              {budgetCategories.map((cat) => {
                 const limit = parseNumericInput(draftLimits[cat] || '');
                 const spent = spentByCategory[cat] || 0;
                 const pct = limit > 0 ? Math.round((spent / limit) * 100) : 0;

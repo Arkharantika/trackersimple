@@ -1,12 +1,15 @@
 import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
-import { getDb } from '@/lib/mongodb';
+import { requireAuth } from '@/lib/auth';
 import { normalizeRole, normalizeWallet } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
 export async function PATCH(request, { params }) {
   try {
+    const { db, user, errorResponse } = await requireAuth();
+    if (errorResponse) return errorResponse;
+
     const { id } = await params;
     if (!ObjectId.isValid(id)) {
       return NextResponse.json({ error: 'ID tidak valid.' }, { status: 400 });
@@ -16,9 +19,10 @@ export async function PATCH(request, { params }) {
     const title = String(body.title || '').trim().slice(0, 80);
     const type = body.type === 'income' ? 'income' : 'expense';
     const amount = Math.round(Number(body.amount) || 0);
-    const category = String(body.category || '').trim() || 'Tagihan & Utilitas';
+    const category = String(body.category || '').trim().slice(0, 60) || 'Tagihan & Utilitas';
+    const subCategory = String(body.subCategory || '').trim().slice(0, 60);
     const wallet = normalizeWallet(body.wallet);
-    const role = normalizeRole(body.role, 'Suami');
+    const role = normalizeRole(body.role || user.role, user.role);
     const dayOfMonth = Math.min(28, Math.max(1, Math.round(Number(body.dayOfMonth) || 1)));
 
     if (!title || amount <= 0) {
@@ -30,13 +34,13 @@ export async function PATCH(request, { params }) {
       type,
       amount,
       category,
+      subCategory,
       wallet,
       role,
       dayOfMonth,
       updatedAt: new Date().toISOString()
     };
 
-    const db = await getDb();
     const result = await db
       .collection('recurring')
       .updateOne({ _id: new ObjectId(id) }, { $set: updateFields });
@@ -55,12 +59,14 @@ export async function PATCH(request, { params }) {
 
 export async function DELETE(_request, { params }) {
   try {
+    const { db, errorResponse } = await requireAuth();
+    if (errorResponse) return errorResponse;
+
     const { id } = await params;
     if (!ObjectId.isValid(id)) {
       return NextResponse.json({ error: 'ID tidak valid.' }, { status: 400 });
     }
 
-    const db = await getDb();
     const result = await db.collection('recurring').deleteOne({ _id: new ObjectId(id) });
     if (result.deletedCount === 0) {
       return NextResponse.json({ error: 'Data rutin tidak ditemukan.' }, { status: 404 });

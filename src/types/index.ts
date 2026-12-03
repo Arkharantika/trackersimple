@@ -83,6 +83,8 @@ export type NavItemType = {
   url?: string | undefined;
   /** halaman detail yang tidak tampil di sidebar tetapi tetap punya breadcrumb */
   hidden?: boolean;
+  /** hanya tampil di sidebar untuk user dengan hak akses Admin */
+  adminOnly?: boolean;
   type?: string;
   title?: ReactNode | string;
   color?: 'primary' | 'secondary' | 'default' | undefined;

@@ -1,6 +1,6 @@
 'use client';
 
-import { CaretDown as IconCaretDown } from '@phosphor-icons/react';
+import { CaretDown as IconCaretDown, ShieldCheck as IconShield } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 
 // material-ui
@@ -9,26 +9,21 @@ import Box from '@mui/material/Box';
 import Chip from '@mui/material/Chip';
 import ClickAwayListener from '@mui/material/ClickAwayListener';
 import Popper from '@mui/material/Popper';
+import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 
 // project imports
 import Transitions from 'ui-component/extended/Transitions';
 import AccountPanel from 'ui-component/extended/AccountPanel';
+import StatusPill from 'ui-component/extended/StatusPill';
 import { ACCOUNT_PANEL } from 'config';
 import { useTracker } from 'contexts/TrackerContext';
-import { ROLES, RoleId } from 'lib/constants';
+import { getInitials } from 'lib/constants';
 
 // ==============================|| PROFILE MENU - PARADISALAND ||============================== //
-// Menampilkan anggota keluarga aktif (Suami / Istri / Anak), switch Light/Dark Mode, serta Pengaturan Awal Bulan.
-
-const ROLE_INITIALS: Record<RoleId, string> = {
-  Suami: 'SU',
-  Istri: 'IS',
-  Anak: 'AN'
-};
 
 const ProfileSection = ({ compact = false }: { compact?: boolean }) => {
-  const { activeRole, selectActiveRole, setShowSettingsModal, cycleStartDay } = useTracker();
+  const { currentUser, setShowSettingsModal, cycleStartDay, logout } = useTracker();
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<any>(null);
 
@@ -55,6 +50,10 @@ const ProfileSection = ({ compact = false }: { compact?: boolean }) => {
     }
     prevOpen.current = open;
   }, [open]);
+
+  const displayName = currentUser?.name || 'Pengguna';
+  const displayRole = currentUser?.role || 'Anggota';
+  const initials = getInitials(displayName);
 
   return (
     <>
@@ -98,16 +97,16 @@ const ProfileSection = ({ compact = false }: { compact?: boolean }) => {
                 color: compact ? 'var(--color-primary-white)' : 'var(--lippo-avatar-text, var(--color-mahogany-300))',
                 cursor: 'pointer'
               }}
-              alt={activeRole}
+              alt={displayName}
             >
-              {ROLE_INITIALS[activeRole]}
+              {initials}
             </Avatar>
           </Box>
         }
         label={
           <>
             <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' }, fontWeight: 500 }}>
-              {activeRole}
+              {displayName}
             </Box>
             <IconCaretDown size="16px" color="var(--lippo-account-caret, var(--color-mahogany-700))" />
           </>
@@ -137,8 +136,8 @@ const ProfileSection = ({ compact = false }: { compact?: boolean }) => {
               <Box>
                 {open && (
                   <AccountPanel
-                    name={`Anggota: ${activeRole}`}
-                    role={`ParadisaLand • Awal Tgl ${cycleStartDay}`}
+                    name={displayName}
+                    role={`${displayRole} • Awal Tgl ${cycleStartDay}`}
                     showStatus={ACCOUNT_PANEL.status}
                     showProfile={ACCOUNT_PANEL.profile}
                     showSettings={ACCOUNT_PANEL.settings}
@@ -148,38 +147,24 @@ const ProfileSection = ({ compact = false }: { compact?: boolean }) => {
                       setOpen(false);
                       setShowSettingsModal(true);
                     }}
+                    onLogout={() => {
+                      setOpen(false);
+                      logout();
+                    }}
                     extraContent={
-                      <Box>
-                        <Typography sx={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--color-text-secondary)', mb: 1 }}>
-                          Isi Transaksi Sebagai
-                        </Typography>
-                        <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
-                          {ROLES.map((r) => {
-                            const selected = activeRole === r.id;
-                            return (
-                              <Box
-                                key={r.id}
-                                component="button"
-                                type="button"
-                                onClick={() => selectActiveRole(r.id)}
-                                sx={{
-                                  height: 32,
-                                  borderRadius: '6px',
-                                  fontSize: '0.75rem',
-                                  fontWeight: selected ? 600 : 500,
-                                  cursor: 'pointer',
-                                  border: `1px solid ${selected ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
-                                  bgcolor: selected ? 'var(--lippo-solid-mahogany, var(--color-mahogany-700))' : 'transparent',
-                                  color: selected ? 'var(--color-primary-white)' : 'var(--color-text-primary)',
-                                  transition: 'all .15s ease'
-                                }}
-                              >
-                                {r.label}
-                              </Box>
-                            );
-                          })}
-                        </Box>
-                      </Box>
+                      currentUser && (
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                          <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                            Hak Akses
+                          </Typography>
+                          <StatusPill
+                            label={currentUser.isAdmin ? 'Admin Penuh' : `Member (${displayRole})`}
+                            type={currentUser.isAdmin ? 'additional' : currentUser.statusType || 'info'}
+                            size="small"
+                            icon={currentUser.isAdmin ? <IconShield size={12} /> : undefined}
+                          />
+                        </Stack>
+                      )
                     }
                   />
                 )}

@@ -5,6 +5,7 @@ import {
   CaretRight as IconCaretRight,
   Gear as IconGear,
   List as IconList,
+  ShieldCheck as IconShield,
   SidebarSimple as IconSidebarSimple
 } from '@phosphor-icons/react';
 import { useTheme } from '@mui/material/styles';
@@ -18,9 +19,10 @@ import useMediaQuery from '@mui/material/useMediaQuery';
 // project imports
 import LogoSection from '../LogoSection';
 import ProfileSection from './ProfileSection';
+import StatusPill from 'ui-component/extended/StatusPill';
 import { handlerDrawerOpen, useGetMenuMaster } from 'api/menu';
 import { useTracker } from 'contexts/TrackerContext';
-import { ROLES, getCurrentCycleMonth, shiftMonth } from 'lib/constants';
+import { getCurrentCycleMonth, shiftMonth } from 'lib/constants';
 import { ThemeMode } from 'types/config';
 import { layoutShell } from 'store/constant';
 
@@ -29,12 +31,12 @@ import { layoutShell } from 'store/constant';
 const Header = () => {
   const theme = useTheme();
   const downMD = useMediaQuery(`(max-width:${layoutShell.tabletBreakpoint - 0.05}px)`);
-  const showRoleInline = useMediaQuery('(min-width:1200px)');
+  const showRoleBadge = useMediaQuery('(min-width:1100px)');
 
   const { menuMaster } = useGetMenuMaster();
   const drawerOpen = menuMaster.isDashboardDrawerOpened;
 
-  const { month, cycleStartDay, activeRole, selectActiveRole, changeMonth, setShowSettingsModal } = useTracker();
+  const { currentUser, month, cycleStartDay, changeMonth, setShowSettingsModal } = useTracker();
   const currentCycleMonth = getCurrentCycleMonth(cycleStartDay);
 
   return (
@@ -103,51 +105,20 @@ const Header = () => {
 
       <Box sx={{ flexGrow: 1 }} />
 
-      {/* Konteks Kerja: Role Switcher + Pemilih Bulan + Pengaturan Awal Bulan */}
+      {/* Konteks Kerja: Role Aktif + Pemilih Bulan + Pengaturan Awal Bulan */}
       <Box sx={{ display: 'flex', alignItems: 'center', gap: { xs: 0.75, sm: 1.25 }, mr: { xs: 0.5, sm: 1 } }}>
-        {showRoleInline && (
-          <Box
-            role="group"
-            aria-label="Role aktif di perangkat ini"
-            sx={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              p: '3px',
-              gap: '2px',
-              borderRadius: '8px',
-              border: '1px solid var(--color-black-400)',
-              bgcolor: 'var(--color-black-200)'
-            }}
-          >
-            {ROLES.map((r) => {
-              const active = activeRole === r.id;
-              return (
-                <Box
-                  key={r.id}
-                  component="button"
-                  type="button"
-                  onClick={() => selectActiveRole(r.id)}
-                  title={`Isi transaksi otomatis sebagai ${r.label}`}
-                  sx={{
-                    height: 30,
-                    px: 1.25,
-                    borderRadius: '6px',
-                    border: 0,
-                    cursor: 'pointer',
-                    fontSize: '0.75rem',
-                    fontWeight: active ? 600 : 500,
-                    bgcolor: active ? 'var(--color-background-primary)' : 'transparent',
-                    color: active ? 'var(--color-mahogany-700)' : 'var(--color-text-secondary)',
-                    boxShadow: active ? 'var(--shadow-elevation-1)' : 'none',
-                    transition: 'all .15s ease',
-                    '&:hover': { color: 'var(--color-text-primary)' }
-                  }}
-                >
-                  {r.label}
-                </Box>
-              );
-            })}
-          </Box>
+        {showRoleBadge && currentUser && (
+          <StatusPill
+            label={
+              currentUser.isAdmin
+                ? currentUser.role.toLowerCase() === 'admin'
+                  ? 'Admin'
+                  : `${currentUser.role} • Admin`
+                : `Role: ${currentUser.role}`
+            }
+            type={currentUser.statusType || (currentUser.isAdmin ? 'additional' : 'info')}
+            icon={currentUser.isAdmin ? <IconShield size={13} /> : undefined}
+          />
         )}
 
         {/* Month Switcher */}
@@ -247,7 +218,7 @@ const Header = () => {
         </Tooltip>
       </Box>
 
-      {/* Profile / AccountPanel (Theme Switcher Light/Dark + Role + Settings) */}
+      {/* Profile / AccountPanel (Info User + Theme Switcher Light/Dark + Pengaturan + Keluar) */}
       <ProfileSection compact={downMD} />
     </>
   );

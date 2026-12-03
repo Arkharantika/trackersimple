@@ -1,15 +1,61 @@
-export type RoleId = 'Suami' | 'Istri' | 'Anak';
-export type TxType = 'expense' | 'income';
+export type RoleId = string;
+export type StatusPillType = 'info' | 'error' | 'waiting' | 'success' | 'additional' | 'neutral';
+export type TxType = 'expense' | 'income' | 'transfer';
+export type CategoryType = 'expense' | 'income';
+export type WalletType = 'cash' | 'bank' | 'ewallet' | 'credit' | 'other';
 export type RangeMode = 'month' | 'custom' | 'all';
 export type PeriodPreset = 'month' | '7d' | '30d' | 'all' | 'custom';
 
+export interface AuthUser {
+  id: string;
+  name: string;
+  role: string;
+  isAdmin: boolean;
+  statusType: StatusPillType;
+  active: boolean;
+  createdAt?: string;
+}
+
+export interface CategoryItem {
+  id: string;
+  type: CategoryType;
+  name: string;
+  color: string;
+  subCategories: string[];
+  sortOrder: number;
+  active: boolean;
+}
+
+export interface WalletItem {
+  id: string;
+  name: string;
+  type: WalletType;
+  initialBalance: number;
+  color: string;
+  sortOrder: number;
+  active: boolean;
+}
+
+export interface WalletBalance {
+  wallet: string;
+  type: WalletType;
+  color: string;
+  initialBalance: number;
+  totalIncome: number;
+  totalExpense: number;
+  transferIn: number;
+  transferOut: number;
+  balance: number;
+  active: boolean;
+}
+
 export interface RoleMeta {
-  id: RoleId;
+  id: string;
   label: string;
   color: string;
   soft: string;
   border: string;
-  statusType: 'info' | 'error' | 'waiting';
+  statusType: StatusPillType;
 }
 
 export interface Transaction {
@@ -18,10 +64,13 @@ export interface Transaction {
   month: string;
   type: TxType;
   category: string;
+  subCategory: string;
   amount: number;
   note: string;
-  role: RoleId;
+  role: string;
   wallet: string;
+  toWallet: string;
+  userId: string;
   createdBy: string;
   recurringId: string;
   createdAt: string;
@@ -37,11 +86,12 @@ export interface TrendPoint {
 export interface RecurringItem {
   id: string;
   title: string;
-  type: TxType;
+  type: CategoryType;
   amount: number;
   category: string;
+  subCategory: string;
   wallet: string;
-  role: RoleId;
+  role: string;
   dayOfMonth: number;
 }
 
@@ -51,38 +101,73 @@ export interface SavingsGoal {
   targetAmount: number;
   currentAmount: number;
   deadline: string;
-  ownerRole: RoleId;
+  ownerRole: string;
   note: string;
 }
 
-export const ROLES: RoleMeta[] = [
-  {
-    id: 'Suami',
-    label: 'Suami',
+export const TRANSFER_CATEGORY = 'Transfer Antar Dompet';
+
+export const STATUS_STYLE_MAP: Record<StatusPillType, { color: string; soft: string; border: string; label: string }> = {
+  info: {
     color: 'var(--color-status-info-text, #1D4ED8)',
     soft: 'var(--color-accent-blue-background-fill, #EFF4FF)',
     border: 'var(--color-accent-blue-solid, #4294FA)',
-    statusType: 'info'
+    label: 'Biru'
   },
-  {
-    id: 'Istri',
-    label: 'Istri',
+  error: {
     color: 'var(--color-mahogany-700, #602626)',
     soft: 'var(--color-mahogany-300, #F5EBEB)',
     border: 'var(--color-mahogany-500, #987272)',
-    statusType: 'error'
+    label: 'Merah / Mahogany'
   },
-  {
-    id: 'Anak',
-    label: 'Anak',
+  waiting: {
     color: 'var(--color-status-warning-text, #854D0E)',
     soft: 'var(--color-accent-yellow-background-fill, #FDF7E9)',
     border: 'var(--color-accent-yellow-solid, #F0B51D)',
+    label: 'Kuning'
+  },
+  success: {
+    color: 'var(--color-status-success-text, #166534)',
+    soft: 'var(--color-accent-green-background-fill, #ECFDF3)',
+    border: 'var(--color-accent-green-solid, #22BB68)',
+    label: 'Hijau'
+  },
+  additional: {
+    color: 'var(--color-brass-700, #8B794F)',
+    soft: 'var(--color-brass-200, #F8F5EE)',
+    border: 'var(--color-brass-500, #B7A67B)',
+    label: 'Emas / Admin'
+  },
+  neutral: {
+    color: 'var(--color-text-secondary, #6C7583)',
+    soft: 'var(--color-black-300, #F1F5F9)',
+    border: 'var(--color-black-400, #E6E9EC)',
+    label: 'Abu-abu'
+  }
+};
+
+export const ROLES: RoleMeta[] = [
+  {
+    ...STATUS_STYLE_MAP.info,
+    id: 'Suami',
+    label: 'Suami',
+    statusType: 'info'
+  },
+  {
+    ...STATUS_STYLE_MAP.error,
+    id: 'Istri',
+    label: 'Istri',
+    statusType: 'error'
+  },
+  {
+    ...STATUS_STYLE_MAP.waiting,
+    id: 'Anak',
+    label: 'Anak',
     statusType: 'waiting'
   }
 ];
 
-export const ROLE_IDS: RoleId[] = ROLES.map((r) => r.id);
+export const ROLE_IDS: string[] = ROLES.map((r) => r.id);
 
 export const WALLETS: string[] = [
   'Cash / Tunai',
@@ -91,7 +176,15 @@ export const WALLETS: string[] = [
   'Kartu Kredit'
 ];
 
-export const CATEGORIES: Record<TxType, string[]> = {
+export const WALLET_TYPES: { value: WalletType; label: string }[] = [
+  { value: 'cash', label: 'Tunai / Cash' },
+  { value: 'bank', label: 'Rekening Bank' },
+  { value: 'ewallet', label: 'E-Wallet / QRIS' },
+  { value: 'credit', label: 'Kartu Kredit' },
+  { value: 'other', label: 'Lainnya' }
+];
+
+export const CATEGORIES: Record<CategoryType, string[]> = {
   expense: [
     'Makanan & Minuman',
     'Belanja Bulanan',
@@ -128,23 +221,115 @@ export const CAT_COLORS: string[] = [
   '#64748B'
 ];
 
+export const DEFAULT_CATEGORIES_SEED: Array<{
+  type: CategoryType;
+  name: string;
+  color: string;
+  subCategories: string[];
+  sortOrder: number;
+}> = [
+  { type: 'expense', name: 'Makanan & Minuman', color: '#602626', subCategories: ['Makan Harian', 'Kopi & Jajan', 'Makan Luar'], sortOrder: 1 },
+  { type: 'expense', name: 'Belanja Bulanan', color: '#2370AA', subCategories: ['Sembako & Dapur', 'Kebutuhan Rumah', 'Personal Care'], sortOrder: 2 },
+  { type: 'expense', name: 'Transportasi', color: '#2E7D5B', subCategories: ['BBM / Parkir', 'Tol', 'Transport Online', 'Servis Kendaraan'], sortOrder: 3 },
+  { type: 'expense', name: 'Tagihan & Utilitas', color: '#8B794F', subCategories: ['Listrik', 'Air', 'Internet / WiFi', 'Pulsa & Paket Data'], sortOrder: 4 },
+  { type: 'expense', name: 'Anak & Keluarga', color: '#F05A44', subCategories: ['Kebutuhan Anak', 'Orang Tua', 'Sumbangan / Sosial'], sortOrder: 5 },
+  { type: 'expense', name: 'Kesehatan', color: '#7C3AED', subCategories: ['Obat & Vitamin', 'Dokter / Klinik', 'Asuransi / BPJS'], sortOrder: 6 },
+  { type: 'expense', name: 'Pendidikan', color: '#0D9488', subCategories: ['SPP / Sekolah', 'Kursus / Les', 'Buku & Alat Tulis'], sortOrder: 7 },
+  { type: 'expense', name: 'Hiburan', color: '#EA580C', subCategories: ['Liburan / Wisata', 'Langganan Streaming', 'Hobi'], sortOrder: 8 },
+  { type: 'expense', name: 'Tabungan & Cicilan', color: '#4294FA', subCategories: ['Dana Darurat', 'Investasi', 'Cicilan'], sortOrder: 9 },
+  { type: 'expense', name: 'Lainnya', color: '#64748B', subCategories: [], sortOrder: 10 },
+  { type: 'income', name: 'Gaji', color: '#2E7D5B', subCategories: ['Gaji Pokok', 'Tunjangan'], sortOrder: 1 },
+  { type: 'income', name: 'Bonus', color: '#0D9488', subCategories: ['THR', 'Insentif / Komisi'], sortOrder: 2 },
+  { type: 'income', name: 'Freelance', color: '#2370AA', subCategories: ['Proyek', 'Konsultasi'], sortOrder: 3 },
+  { type: 'income', name: 'Usaha / Bisnis', color: '#8B794F', subCategories: ['Penjualan', 'Bagi Hasil'], sortOrder: 4 },
+  { type: 'income', name: 'Investasi', color: '#7C3AED', subCategories: ['Dividen / Bunga', 'Profit'], sortOrder: 5 },
+  { type: 'income', name: 'Hadiah', color: '#EA580C', subCategories: [], sortOrder: 6 },
+  { type: 'income', name: 'Lainnya', color: '#64748B', subCategories: [], sortOrder: 7 }
+];
+
+export const DEFAULT_WALLETS_SEED: Array<{
+  name: string;
+  type: WalletType;
+  initialBalance: number;
+  color: string;
+  sortOrder: number;
+}> = [
+  { name: 'Cash / Tunai', type: 'cash', initialBalance: 0, color: '#2E7D5B', sortOrder: 1 },
+  { name: 'Transfer Bank', type: 'bank', initialBalance: 0, color: '#2370AA', sortOrder: 2 },
+  { name: 'E-Wallet / QRIS', type: 'ewallet', initialBalance: 0, color: '#7C3AED', sortOrder: 3 },
+  { name: 'Kartu Kredit', type: 'credit', initialBalance: 0, color: '#602626', sortOrder: 4 }
+];
+
 export const QUICK_AMOUNTS: number[] = [10000, 20000, 50000, 100000, 250000, 500000];
 
-export function normalizeRole(value: unknown, fallback: RoleId = 'Suami'): RoleId {
+export function normalizeStatusType(value: unknown, fallback: StatusPillType = 'info'): StatusPillType {
   const raw = String(value || '').trim().toLowerCase();
-  if (raw === 'suami') return 'Suami';
-  if (raw === 'istri') return 'Istri';
-  if (raw === 'anak') return 'Anak';
+  if (raw === 'info' || raw === 'error' || raw === 'waiting' || raw === 'success' || raw === 'additional' || raw === 'neutral') {
+    return raw;
+  }
   return fallback;
 }
 
-export function normalizeWallet(value: unknown): string {
-  const str = String(value || '').trim();
-  return WALLETS.includes(str) ? str : WALLETS[0];
+export function normalizeRole(value: unknown, fallback = 'Suami'): string {
+  const raw = String(value || '').trim();
+  if (!raw) return fallback;
+  const lower = raw.toLowerCase();
+  if (lower === 'suami') return 'Suami';
+  if (lower === 'istri') return 'Istri';
+  if (lower === 'anak') return 'Anak';
+  if (lower === 'admin') return 'Admin';
+  return raw.slice(0, 30);
 }
 
-export function getRoleMeta(roleId: unknown): RoleMeta {
-  return ROLES.find((r) => r.id === roleId) || ROLES[0];
+export function normalizeWallet(value: unknown, allowedWallets?: string[]): string {
+  const str = String(value || '').trim();
+  if (!str) return (allowedWallets && allowedWallets[0]) || WALLETS[0];
+  if (allowedWallets && allowedWallets.length > 0) {
+    return allowedWallets.includes(str) ? str : str.slice(0, 50);
+  }
+  return str.slice(0, 50);
+}
+
+export function getRoleMeta(roleId: unknown, users?: AuthUser[]): RoleMeta {
+  const clean = normalizeRole(roleId, 'Suami');
+  if (users && users.length > 0) {
+    const matched = users.find((u) => u.role.toLowerCase() === clean.toLowerCase() || u.name.toLowerCase() === clean.toLowerCase());
+    if (matched) {
+      const st = normalizeStatusType(matched.statusType, matched.isAdmin ? 'additional' : 'info');
+      return {
+        ...STATUS_STYLE_MAP[st],
+        id: clean,
+        label: clean,
+        statusType: st
+      };
+    }
+  }
+  const builtIn = ROLES.find((r) => r.id.toLowerCase() === clean.toLowerCase());
+  if (builtIn) return builtIn;
+  if (clean.toLowerCase() === 'admin') {
+    return { ...STATUS_STYLE_MAP.additional, id: 'Admin', label: 'Admin', statusType: 'additional' };
+  }
+  return {
+    ...STATUS_STYLE_MAP.neutral,
+    id: clean,
+    label: clean,
+    statusType: 'neutral'
+  };
+}
+
+export function getInitials(name: string): string {
+  const parts = String(name || 'PL').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'PL';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+export function canUserModifyTransaction(user: AuthUser | null | undefined, tx: Transaction): boolean {
+  if (!user) return false;
+  if (user.isAdmin) return true;
+  if (tx.userId) return tx.userId === user.id;
+  // Fallback untuk transaksi lama yang belum memiliki userId
+  return tx.role.toLowerCase() === user.role.toLowerCase();
 }
 
 export function getTodayDate(): string {
@@ -279,6 +464,28 @@ export function getCycleMonthForDate(dateStr: string, cycleStartDay = 1): string
 
 export function getCurrentCycleMonth(cycleStartDay = 1): string {
   return getCycleMonthForDate(getTodayDate(), cycleStartDay);
+}
+
+/**
+ * Menentukan tanggal jatuh tempo transaksi rutin yang DIJAMIN berada dalam rentang siklus aktif.
+ * Contoh: siklus Des 2026 (25 Nov – 24 Des), rutin tgl 27 -> 2026-11-27 (bukan 2026-12-27).
+ */
+export function resolveRecurringDateInCycle(
+  monthStr: string,
+  dayOfMonth: number,
+  cycleStartDay = 1
+): string {
+  const safeDay = Math.min(28, Math.max(1, Math.round(Number(dayOfMonth) || 1)));
+  const { startDate, endDate } = getCycleDateRange(monthStr, cycleStartDay);
+  const candidateMonths = Array.from(new Set([startDate.slice(0, 7), monthStr, endDate.slice(0, 7)]));
+
+  for (const m of candidateMonths) {
+    const candidate = clampDateInMonth(m, safeDay);
+    if (candidate >= startDate && candidate <= endDate) {
+      return candidate;
+    }
+  }
+  return startDate;
 }
 
 export function formatRupiah(amount: number | string): string {

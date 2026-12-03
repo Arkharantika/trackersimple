@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getDb } from '@/lib/mongodb';
-import { normalizeRole, normalizeWallet } from '@/lib/constants';
+import { requireAuth } from '@/lib/auth';
+import { TRANSFER_CATEGORY, normalizeRole, normalizeWallet } from '@/lib/constants';
+import { mapTransaction } from '@/lib/serializers';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,46 +16,80 @@ function normalizeMonth(value) {
   return /^\d{4}-\d{2}$/.test(str) ? str : getCurrentMonth();
 }
 
+function escapeRegex(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export async function GET(request) {
   try {
+    const { db, errorResponse } = await requireAuth();
+    if (errorResponse) return errorResponse;
+
     const { searchParams } = new URL(request.url);
     const scope = String(searchParams.get('scope') || '').trim();
-    const db = await getDb();
 
-    const mapTx = (doc) => {
-      const role = normalizeRole(doc.role || doc.createdBy, 'Suami');
-      return {
-        id: doc._id.toString(),
-        date: doc.date || '',
-        month: doc.month || (doc.date ? String(doc.date).slice(0, 7) : ''),
-        type: doc.type === 'income' ? 'income' : 'expense',
-        category: doc.category || 'Lainnya',
-        amount: Math.round(Number(doc.amount) || 0),
-        note: doc.note || '',
-        role,
-        wallet: normalizeWallet(doc.wallet),
-        createdBy: doc.createdBy || role,
-        recurringId: doc.recurringId || '',
-        createdAt: doc.createdAt || ''
-      };
-    };
-
-    if (scope === 'all') {
+    if (scope === 'all' || scope === 'period') {
       const limit = Math.min(200, Math.max(10, Number(searchParams.get('limit')) || 80));
       const skip = Math.max(0, Number(searchParams.get('skip')) || 0);
+      const search = String(searchParams.get('search') || '').trim();
+      const type = String(searchParams.get('type') || '').trim();
+      const role = String(searchParams.get('role') || '').trim();
+      const wallet = String(searchParams.get('wallet') || '').trim();
+      const category = String(searchParams.get('category') || '').trim();
+      const subCategory = String(searchParams.get('subCategory') || '').trim();
+      const startDate = String(searchParams.get('startDate') || '').trim();
+      const endDate = String(searchParams.get('endDate') || '').trim();
+
+      const andClauses = [];
+
+      if (scope === 'period' && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+        andClauses.push({ date: { $gte: startDate, $lte: endDate } });
+      }
+      if (type && type !== 'all' && ['expense', 'income', 'transfer'].includes(type)) {
+        andClauses.push({ type });
+      }
+      if (role && role !== 'all') {
+        andClauses.push({ role: { $regex: `^${escapeRegex(role)}$`, $options: 'i' } });
+      }
+      if (wallet && wallet !== 'all') {
+        andClauses.push({ $or: [{ wallet }, { toWallet: wallet }] });
+      }
+      if (category && category !== 'all') {
+        andClauses.push({ category });
+      }
+      if (subCategory && subCategory !== 'all') {
+        andClauses.push({ subCategory });
+      }
+      if (search) {
+        const rx = new RegExp(escapeRegex(search), 'i');
+        andClauses.push({
+          $or: [
+            { note: rx },
+            { category: rx },
+            { subCategory: rx },
+            { wallet: rx },
+            { toWallet: rx },
+            { role: rx },
+            { createdBy: rx },
+            { date: rx }
+          ]
+        });
+      }
+
+      const query = andClauses.length > 0 ? { $and: andClauses } : {};
 
       const [docs, total] = await Promise.all([
         db
           .collection('transactions')
-          .find({})
+          .find(query)
           .sort({ date: -1, createdAt: -1 })
           .skip(skip)
           .limit(limit)
           .toArray(),
-        db.collection('transactions').countDocuments({})
+        db.collection('transactions').countDocuments(query)
       ]);
 
-      const transactions = docs.map(mapTx);
+      const transactions = docs.map((d) => mapTransaction(d));
       return NextResponse.json({
         transactions,
         total,
@@ -74,7 +109,7 @@ export async function GET(request) {
 
     return NextResponse.json({
       month,
-      transactions: txDocs.map(mapTx),
+      transactions: txDocs.map((d) => mapTransaction(d, month)),
       budgetLimit: budgetDoc ? Math.round(Number(budgetDoc.limit) || 0) : 0
     });
   } catch (err) {
@@ -87,15 +122,31 @@ export async function GET(request) {
 
 export async function POST(request) {
   try {
+    const { db, user, errorResponse } = await requireAuth();
+    if (errorResponse) return errorResponse;
+
     const body = await request.json();
-    const type = body.type === 'income' ? 'income' : 'expense';
+    const rawType = String(body.type || 'expense');
+    const type = rawType === 'income' || rawType === 'transfer' ? rawType : 'expense';
     const amount = Math.round(Number(body.amount) || 0);
-    const category = String(body.category || '').trim() || 'Lainnya';
+    const category =
+      type === 'transfer'
+        ? TRANSFER_CATEGORY
+        : String(body.category || '').trim().slice(0, 60) || 'Lainnya';
+    const subCategory =
+      type === 'transfer' ? '' : String(body.subCategory || '').trim().slice(0, 60);
     const date = String(body.date || '').trim();
     const note = String(body.note || '').trim().slice(0, 140);
-    const role = normalizeRole(body.role || body.createdBy, 'Suami');
     const wallet = normalizeWallet(body.wallet);
-    const createdBy = String(body.createdBy || role).trim().slice(0, 30) || role;
+    const toWallet = type === 'transfer' ? normalizeWallet(body.toWallet) : '';
+
+    // Member biasa otomatis tercatat atas role & akun miliknya; Admin bisa memilih atas nama anggota lain
+    const role = user.isAdmin
+      ? normalizeRole(body.role || user.role, user.role)
+      : user.role;
+    const createdBy = user.isAdmin
+      ? String(body.createdBy || role).trim().slice(0, 40) || user.name
+      : user.name;
     const recurringId = String(body.recurringId || '').trim().slice(0, 50);
 
     if (amount <= 0 || !Number.isFinite(amount)) {
@@ -104,22 +155,35 @@ export async function POST(request) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return NextResponse.json({ error: 'Format tanggal tidak valid.' }, { status: 400 });
     }
+    if (type === 'transfer') {
+      if (!toWallet) {
+        return NextResponse.json({ error: 'Pilih dompet tujuan untuk transfer.' }, { status: 400 });
+      }
+      if (toWallet === wallet) {
+        return NextResponse.json(
+          { error: 'Dompet asal dan dompet tujuan tidak boleh sama.' },
+          { status: 400 }
+        );
+      }
+    }
 
     const doc = {
       date,
       month: date.slice(0, 7),
       type,
       category,
+      subCategory,
       amount,
       note,
       role,
       wallet,
+      toWallet,
+      userId: user.id,
       createdBy,
       recurringId,
       createdAt: new Date().toISOString()
     };
 
-    const db = await getDb();
     const result = await db.collection('transactions').insertOne(doc);
 
     return NextResponse.json(

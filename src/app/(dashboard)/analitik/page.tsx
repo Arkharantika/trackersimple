@@ -1,9 +1,10 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
@@ -18,7 +19,6 @@ import useConfig from 'hooks/useConfig';
 import { useTracker } from 'contexts/TrackerContext';
 import {
   CAT_COLORS,
-  WALLETS,
   formatCompactRupiah,
   formatDateDisplay,
   formatRupiah,
@@ -48,28 +48,56 @@ function useThemeChartTokens(mode: ThemeMode) {
 export default function AnalitikPage() {
   const { mode } = useConfig();
   const chartTokens = useThemeChartTokens(mode);
-  const { periodLabel, transactions, trend, metrics, exporting, exportExcel } = useTracker();
+  const { periodLabel, transactions, categories, activeWallets, walletBalances, trend, metrics, exporting, exportExcel } =
+    useTracker();
+  const [selectedCategory, setSelectedCategory] = useState<string>('');
 
-  // Breakdown kategori pengeluaran
+  const colorByCategory = useMemo(() => {
+    const map: Record<string, string> = {};
+    categories.forEach((c) => {
+      if (c.type === 'expense' && c.color) map[c.name] = c.color;
+    });
+    return map;
+  }, [categories]);
+
+  // Breakdown kategori & sub-kategori pengeluaran
   const categoryBreakdown = useMemo(() => {
-    const map: Record<string, number> = {};
+    const map: Record<string, { amount: number; subs: Record<string, number> }> = {};
     let totalExp = 0;
     transactions.forEach((tx) => {
       if (tx.type === 'expense') {
-        map[tx.category] = (map[tx.category] || 0) + tx.amount;
+        if (!map[tx.category]) map[tx.category] = { amount: 0, subs: {} };
+        map[tx.category].amount += tx.amount;
+        const subKey = tx.subCategory || 'Tanpa Sub-Kategori';
+        map[tx.category].subs[subKey] = (map[tx.category].subs[subKey] || 0) + tx.amount;
         totalExp += tx.amount;
       }
     });
     const list = Object.entries(map)
-      .map(([category, amount], i) => ({
-        category,
-        amount,
-        pct: totalExp > 0 ? Math.round((amount / totalExp) * 100) : 0,
-        color: CAT_COLORS[i % CAT_COLORS.length]
-      }))
+      .map(([category, info], i) => {
+        const subList = Object.entries(info.subs)
+          .map(([sub, amount]) => ({
+            sub,
+            amount,
+            pct: info.amount > 0 ? Math.round((amount / info.amount) * 100) : 0
+          }))
+          .sort((a, b) => b.amount - a.amount);
+        return {
+          category,
+          amount: info.amount,
+          pct: totalExp > 0 ? Math.round((info.amount / totalExp) * 100) : 0,
+          color: colorByCategory[category] || CAT_COLORS[i % CAT_COLORS.length],
+          subList
+        };
+      })
       .sort((a, b) => b.amount - a.amount);
     return { list, totalExp };
-  }, [transactions]);
+  }, [transactions, colorByCategory]);
+
+  const activeCategoryDetail = useMemo(() => {
+    if (categoryBreakdown.list.length === 0) return null;
+    return categoryBreakdown.list.find((c) => c.category === selectedCategory) || categoryBreakdown.list[0];
+  }, [categoryBreakdown.list, selectedCategory]);
 
   // Pengeluaran harian
   const dailyExpense = useMemo(() => {
@@ -90,24 +118,62 @@ export default function AnalitikPage() {
     };
   }, [transactions]);
 
-  // Breakdown per dompet
+  // Breakdown per dompet (gabungan periode + saldo aktual)
   const walletBreakdown = useMemo(() => {
-    const map: Record<string, { wallet: string; income: number; expense: number; count: number }> = {};
-    WALLETS.forEach((w) => {
-      map[w] = { wallet: w, income: 0, expense: 0, count: 0 };
+    const balanceMap = Object.fromEntries(walletBalances.map((wb) => [wb.wallet, wb]));
+    const map: Record<
+      string,
+      { wallet: string; color: string; income: number; expense: number; count: number; actualBalance: number }
+    > = {};
+
+    activeWallets.forEach((w) => {
+      map[w.name] = {
+        wallet: w.name,
+        color: w.color,
+        income: 0,
+        expense: 0,
+        count: 0,
+        actualBalance: balanceMap[w.name]?.balance ?? w.initialBalance
+      };
     });
+
     transactions.forEach((tx) => {
-      if (!map[tx.wallet]) map[tx.wallet] = { wallet: tx.wallet, income: 0, expense: 0, count: 0 };
+      if (!map[tx.wallet]) {
+        map[tx.wallet] = {
+          wallet: tx.wallet,
+          color: balanceMap[tx.wallet]?.color || '#64748B',
+          income: 0,
+          expense: 0,
+          count: 0,
+          actualBalance: balanceMap[tx.wallet]?.balance ?? 0
+        };
+      }
       map[tx.wallet].count += 1;
-      if (tx.type === 'income') map[tx.wallet].income += tx.amount;
-      else map[tx.wallet].expense += tx.amount;
+      if (tx.type === 'income') {
+        map[tx.wallet].income += tx.amount;
+      } else if (tx.type === 'expense') {
+        map[tx.wallet].expense += tx.amount;
+      } else if (tx.type === 'transfer' && tx.toWallet) {
+        if (!map[tx.toWallet]) {
+          map[tx.toWallet] = {
+            wallet: tx.toWallet,
+            color: balanceMap[tx.toWallet]?.color || '#64748B',
+            income: 0,
+            expense: 0,
+            count: 0,
+            actualBalance: balanceMap[tx.toWallet]?.balance ?? 0
+          };
+        }
+        map[tx.toWallet].count += 1;
+      }
     });
+
     const totalExp = Object.values(map).reduce((acc, item) => acc + item.expense, 0);
     return Object.values(map).map((item) => ({
       ...item,
       pct: totalExp > 0 ? Math.round((item.expense / totalExp) * 100) : 0
     }));
-  }, [transactions]);
+  }, [transactions, activeWallets, walletBalances]);
 
   const totalFamilyExpense = metrics.expense;
 
@@ -115,7 +181,7 @@ export default function AnalitikPage() {
     <>
       <PageHeader
         title="Analitik & Grafik"
-        description={`Visualisasi arus kas, kategori, anggota keluarga, dan dompet — ${periodLabel}`}
+        description={`Visualisasi arus kas, kategori & sub-kategori, anggota keluarga, dan saldo dompet — ${periodLabel}`}
         actions={
           <Button
             size="small"
@@ -132,7 +198,7 @@ export default function AnalitikPage() {
 
       <FormStack>
         {/* Pengeluaran & Pemasukan per Anggota Keluarga */}
-        <FormSection title="Kontribusi per Anggota Keluarga" subtitle={`Periode: ${periodLabel}`}>
+        <FormSection title="Kontribusi per Anggota / Role" subtitle={`Periode: ${periodLabel}`}>
           <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' } }}>
             {metrics.roleSummary.map((r) => {
               const sharePct = totalFamilyExpense > 0 ? Math.round((r.expense / totalFamilyExpense) * 100) : 0;
@@ -178,12 +244,12 @@ export default function AnalitikPage() {
           </Box>
         </FormSection>
 
-        {/* Grafik 6 Bulan + Donut Kategori */}
+        {/* Grafik 6 Bulan + Donut Kategori & Sub-Kategori */}
         <Box sx={{ display: 'grid', gap: '20px', gridTemplateColumns: { xs: '1fr', lg: '1.35fr 1fr' } }}>
-          {/* Tren 6 Bulan (ApexCharts Grouped Bar) */}
+          {/* Tren 6 Bulan */}
           <FormSection
             title="Tren 6 Siklus Terakhir"
-            subtitle="Perbandingan total pemasukan dan pengeluaran per siklus bulanan"
+            subtitle="Perbandingan total pemasukan dan pengeluaran per siklus bulanan (tidak termasuk transfer)"
           >
             {trend.length === 0 ? (
               <EmptyState
@@ -231,10 +297,10 @@ export default function AnalitikPage() {
             )}
           </FormSection>
 
-          {/* Distribusi Kategori Pengeluaran (ApexCharts Donut — gaya OverallSummary) */}
+          {/* Distribusi Kategori + Rincian Sub-Kategori */}
           <FormSection
-            title="Distribusi Pengeluaran per Kategori"
-            subtitle={`Total pengeluaran: ${formatRupiah(categoryBreakdown.totalExp)}`}
+            title="Distribusi Kategori & Sub-Kategori"
+            subtitle={`Total pengeluaran: ${formatRupiah(categoryBreakdown.totalExp)} • Klik kategori untuk rincian sub-kategori`}
           >
             {categoryBreakdown.list.length === 0 ? (
               <EmptyState
@@ -292,37 +358,78 @@ export default function AnalitikPage() {
                 </Box>
 
                 <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1 }}>
-                  {categoryBreakdown.list.map((item) => (
-                    <Stack
-                      key={item.category}
-                      direction="row"
-                      spacing={1.25}
-                      alignItems="center"
-                      sx={{
-                        bgcolor: 'var(--color-black-300)',
-                        borderRadius: '8px',
-                        p: '10px 12px',
-                        minWidth: 0
-                      }}
-                    >
-                      <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: item.color, flexShrink: 0 }} />
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography noWrap sx={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--color-text-primary)' }}>
-                          {item.category}
-                        </Typography>
-                        <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                          {formatRupiah(item.amount)} ({item.pct}%)
-                        </Typography>
-                      </Box>
-                    </Stack>
-                  ))}
+                  {categoryBreakdown.list.map((item) => {
+                    const isSelected = activeCategoryDetail?.category === item.category;
+                    return (
+                      <Stack
+                        key={item.category}
+                        component="button"
+                        type="button"
+                        onClick={() => setSelectedCategory(item.category)}
+                        direction="row"
+                        spacing={1.25}
+                        alignItems="center"
+                        sx={{
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                          bgcolor: isSelected ? 'var(--color-mahogany-200)' : 'var(--color-black-300)',
+                          border: `1px solid ${isSelected ? 'var(--color-mahogany-700)' : 'transparent'}`,
+                          borderRadius: '8px',
+                          p: '10px 12px',
+                          minWidth: 0
+                        }}
+                      >
+                        <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: item.color, flexShrink: 0 }} />
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography noWrap sx={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                            {item.category}
+                          </Typography>
+                          <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                            {formatRupiah(item.amount)} ({item.pct}%)
+                          </Typography>
+                        </Box>
+                      </Stack>
+                    );
+                  })}
                 </Box>
+
+                {/* Rincian Sub-Kategori untuk kategori yang dipilih */}
+                {activeCategoryDetail && activeCategoryDetail.subList.length > 0 && (
+                  <Box
+                    sx={{
+                      p: 1.5,
+                      borderRadius: '8px',
+                      bgcolor: 'var(--color-black-200)',
+                      border: '1px solid var(--color-black-400)'
+                    }}
+                  >
+                    <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-secondary)', mb: 1 }}>
+                      Rincian Sub-Kategori: {activeCategoryDetail.category}
+                    </Typography>
+                    <Stack direction="row" flexWrap="wrap" gap={0.75}>
+                      {activeCategoryDetail.subList.map((s) => (
+                        <Chip
+                          key={s.sub}
+                          size="small"
+                          label={`${s.sub}: ${formatRupiah(s.amount)} (${s.pct}%)`}
+                          sx={{
+                            bgcolor: 'var(--color-background-primary)',
+                            border: '1px solid var(--color-black-400)',
+                            color: 'var(--color-text-primary)',
+                            fontSize: '0.75rem',
+                            fontWeight: 500
+                          }}
+                        />
+                      ))}
+                    </Stack>
+                  </Box>
+                )}
               </Stack>
             )}
           </FormSection>
         </Box>
 
-        {/* Pengeluaran Harian + Breakdown Dompet */}
+        {/* Pengeluaran Harian + Breakdown & Saldo Dompet */}
         <Box sx={{ display: 'grid', gap: '20px', gridTemplateColumns: { xs: '1fr', lg: '1.35fr 1fr' } }}>
           <FormSection
             title="Pengeluaran Harian"
@@ -374,7 +481,10 @@ export default function AnalitikPage() {
             )}
           </FormSection>
 
-          <FormSection title="Ringkasan per Dompet / Metode" subtitle="Distribusi metode pembayaran yang paling sering digunakan">
+          <FormSection
+            title="Ringkasan & Saldo Dompet"
+            subtitle={`Total saldo aktual gabungan: ${formatRupiah(metrics.totalWalletBalance)}`}
+          >
             <Stack spacing={1.5}>
               {walletBreakdown.map((w) => (
                 <Box
@@ -386,26 +496,33 @@ export default function AnalitikPage() {
                     bgcolor: 'var(--color-black-200)'
                   }}
                 >
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
                     <Stack direction="row" spacing={1} alignItems="center">
-                      <IconWallet size={16} color="var(--color-mahogany-700)" />
+                      <IconWallet size={16} color={w.color || 'var(--color-mahogany-700)'} />
                       <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
                         {w.wallet}
                       </Typography>
                     </Stack>
-                    <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                      {w.count} transaksi
+                    <Typography
+                      sx={{
+                        fontSize: '0.875rem',
+                        fontWeight: 700,
+                        fontVariantNumeric: 'tabular-nums',
+                        color: w.actualBalance < 0 ? 'var(--color-status-error-text)' : 'var(--color-text-primary)'
+                      }}
+                    >
+                      Saldo: {formatRupiah(w.actualBalance)}
                     </Typography>
                   </Stack>
                   <Stack direction="row" justifyContent="space-between" sx={{ mb: 1 }}>
                     <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-status-success-text)' }}>
                       Masuk: {formatRupiah(w.income)}
                     </Typography>
-                    <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700, color: 'var(--color-status-error-text)' }}>
-                      Keluar: {formatRupiah(w.expense)}
+                    <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-status-error-text)' }}>
+                      Keluar: {formatRupiah(w.expense)} ({w.count} tx)
                     </Typography>
                   </Stack>
-                  <LippoLinearProgress label="Porsi Pengeluaran" value={w.pct} minimal />
+                  <LippoLinearProgress label="Porsi Pengeluaran Periode" value={w.pct} minimal />
                 </Box>
               ))}
             </Stack>

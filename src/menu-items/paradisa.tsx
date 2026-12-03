@@ -1,8 +1,15 @@
-import { ChartBar, PiggyBank, SlidersHorizontal, Wallet } from '@phosphor-icons/react';
+import {
+  ChartBar,
+  Folders,
+  PiggyBank,
+  SlidersHorizontal,
+  UsersThree,
+  Wallet
+} from '@phosphor-icons/react';
 import { NavItemType } from 'types';
 
 // ==============================|| MENU ITEMS - PARADISALAND ||============================== //
-// Level-1 flat menu items dengan ikon Phosphor dan tanpa judul grup (sesuai pedoman shell).
+// Level-1 flat menu items dengan ikon Phosphor dan tanpa judul grup.
 
 const paradisaMenu: NavItemType = {
   id: 'paradisa',
@@ -39,6 +46,24 @@ const paradisaMenu: NavItemType = {
       url: '/rutin-tabungan',
       icon: PiggyBank,
       breadcrumbs: true
+    },
+    {
+      id: 'master-data',
+      title: 'Master Data',
+      type: 'item',
+      url: '/master-data',
+      icon: Folders,
+      breadcrumbs: true,
+      adminOnly: true
+    },
+    {
+      id: 'users',
+      title: 'Manajemen User',
+      type: 'item',
+      url: '/users',
+      icon: UsersThree,
+      breadcrumbs: true,
+      adminOnly: true
     }
   ]
 };

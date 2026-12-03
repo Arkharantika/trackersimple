@@ -1,15 +1,13 @@
 import { NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
-import { getDb } from '@/lib/mongodb';
+import { requireAuth } from '@/lib/auth';
 import {
   CATEGORIES,
-  ROLES,
-  WALLETS,
   getCycleDateRange,
   normalizeCycleStartDay,
-  normalizeRole,
-  normalizeWallet
+  normalizeRole
 } from '@/lib/constants';
+import { computeWalletBalances, mapTransaction } from '@/lib/serializers';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,6 +45,9 @@ function styleHeaderRow(row, fillArgb = 'FF602626') {
 
 export async function GET(request) {
   try {
+    const { db, errorResponse } = await requireAuth();
+    if (errorResponse) return errorResponse;
+
     const { searchParams } = new URL(request.url);
     const month = normalizeMonth(searchParams.get('month'));
     const rawRangeMode = String(searchParams.get('rangeMode') || 'month').trim();
@@ -57,7 +58,6 @@ export async function GET(request) {
       [startDate, endDate] = [endDate, startDate];
     }
 
-    const db = await getDb();
     const settingsDoc = await db.collection('settings').findOne({ key: 'app_settings' });
     const cycleStartDay = normalizeCycleStartDay(settingsDoc ? settingsDoc.cycleStartDay : 1);
     const cycleRange = getCycleDateRange(month, cycleStartDay);
@@ -79,43 +79,49 @@ export async function GET(request) {
       fileSuffix = `${startDate}_sd_${endDate}`;
     }
 
-    const [txDocs, budgetDoc, goalDocs] = await Promise.all([
+    const [txDocs, cycleDocs, budgetDoc, goalDocs, catDocs, walletDocs, walletAggRows] = await Promise.all([
+      db.collection('transactions').find(txFilter).sort({ date: -1, createdAt: -1 }).toArray(),
+      rangeMode === 'month'
+        ? Promise.resolve(null)
+        : db
+            .collection('transactions')
+            .find({ date: { $gte: cycleRange.startDate, $lte: cycleRange.endDate } })
+            .toArray(),
+      db.collection('budgets').findOne({ month }),
+      db.collection('goals').find({}).sort({ createdAt: -1 }).toArray(),
+      db.collection('categories').find({ type: 'expense' }).sort({ sortOrder: 1, name: 1 }).toArray(),
+      db.collection('wallets').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
       db
         .collection('transactions')
-        .find(txFilter)
-        .sort({ date: -1, createdAt: -1 })
-        .toArray(),
-      db.collection('budgets').findOne({ month }),
-      db.collection('goals').find({}).sort({ createdAt: -1 }).toArray()
+        .aggregate([
+          {
+            $group: {
+              _id: { type: '$type', wallet: '$wallet', toWallet: '$toWallet' },
+              total: { $sum: '$amount' }
+            }
+          }
+        ])
+        .toArray()
     ]);
 
-    const transactions = txDocs.map((doc) => {
-      const role = normalizeRole(doc.role || doc.createdBy, 'Suami');
-      return {
-        date: doc.date || '',
-        type: doc.type === 'income' ? 'income' : 'expense',
-        category: doc.category || 'Lainnya',
-        role,
-        wallet: normalizeWallet(doc.wallet),
-        amount: Math.round(Number(doc.amount) || 0),
-        note: doc.note || ''
-      };
-    });
+    const transactions = txDocs.map((d) => mapTransaction(d, month));
+    const cycleTransactions = rangeMode === 'month' ? transactions : (cycleDocs || []).map((d) => mapTransaction(d, month));
+    const walletBalances = computeWalletBalances(walletDocs, walletAggRows);
+    const balanceByWallet = Object.fromEntries(walletBalances.map((wb) => [wb.wallet, wb.balance]));
 
     const budgetLimit = budgetDoc ? Math.round(Number(budgetDoc.limit) || 0) : 0;
     const categoryLimits = (budgetDoc && budgetDoc.categoryLimits) || {};
 
     let totalIncome = 0;
     let totalExpense = 0;
-    const expenseByCat = {};
+    let totalTransfer = 0;
+    let cycleExpense = 0;
+    const expenseByCatCycle = {};
     const statsByRole = {};
     const statsByWallet = {};
 
-    ROLES.forEach((r) => {
-      statsByRole[r.id] = { income: 0, expense: 0, count: 0 };
-    });
-    WALLETS.forEach((w) => {
-      statsByWallet[w] = { income: 0, expense: 0, count: 0 };
+    walletDocs.forEach((w) => {
+      statsByWallet[w.name] = { income: 0, expense: 0, count: 0 };
     });
 
     transactions.forEach((tx) => {
@@ -129,11 +135,23 @@ export async function GET(request) {
         totalIncome += tx.amount;
         statsByRole[tx.role].income += tx.amount;
         statsByWallet[tx.wallet].income += tx.amount;
+      } else if (tx.type === 'transfer') {
+        totalTransfer += tx.amount;
+        if (tx.toWallet) {
+          if (!statsByWallet[tx.toWallet]) statsByWallet[tx.toWallet] = { income: 0, expense: 0, count: 0 };
+          statsByWallet[tx.toWallet].count += 1;
+        }
       } else {
         totalExpense += tx.amount;
         statsByRole[tx.role].expense += tx.amount;
         statsByWallet[tx.wallet].expense += tx.amount;
-        expenseByCat[tx.category] = (expenseByCat[tx.category] || 0) + tx.amount;
+      }
+    });
+
+    cycleTransactions.forEach((tx) => {
+      if (tx.type === 'expense') {
+        cycleExpense += tx.amount;
+        expenseByCatCycle[tx.category] = (expenseByCatCycle[tx.category] || 0) + tx.amount;
       }
     });
 
@@ -151,25 +169,32 @@ export async function GET(request) {
       { header: 'No', key: 'no', width: 6 },
       { header: 'Tanggal', key: 'date', width: 13 },
       { header: 'Tipe', key: 'typeLabel', width: 14 },
-      { header: 'Role', key: 'role', width: 12 },
-      { header: 'Dompet', key: 'wallet', width: 18 },
+      { header: 'Role', key: 'role', width: 14 },
+      { header: 'Dompet', key: 'wallet', width: 24 },
       { header: 'Kategori', key: 'category', width: 22 },
+      { header: 'Sub-Kategori', key: 'subCategory', width: 20 },
       { header: 'Nominal', key: 'amount', width: 18 },
       { header: 'Catatan', key: 'note', width: 34 }
     ];
 
     styleHeaderRow(txSheet.getRow(1));
-    txSheet.getCell('G1').alignment = { vertical: 'middle', horizontal: 'right' };
+    txSheet.getCell('H1').alignment = { vertical: 'middle', horizontal: 'right' };
 
     transactions.forEach((tx, index) => {
       const isIncome = tx.type === 'income';
+      const isTransfer = tx.type === 'transfer';
+      const typeLabel = isIncome ? 'Pemasukan' : isTransfer ? 'Transfer' : 'Pengeluaran';
+      const colorArgb = isIncome ? 'FF059669' : isTransfer ? 'FF2563EB' : 'FFDC2626';
+      const walletDisplay = isTransfer && tx.toWallet ? `${tx.wallet} → ${tx.toWallet}` : tx.wallet;
+
       const row = txSheet.addRow({
         no: index + 1,
         date: tx.date,
-        typeLabel: isIncome ? 'Pemasukan' : 'Pengeluaran',
+        typeLabel,
         role: tx.role,
-        wallet: tx.wallet,
+        wallet: walletDisplay,
         category: tx.category,
+        subCategory: tx.subCategory || '-',
         amount: tx.amount,
         note: tx.note
       });
@@ -179,18 +204,12 @@ export async function GET(request) {
       row.getCell('date').alignment = { vertical: 'middle', horizontal: 'center' };
       row.getCell('role').alignment = { vertical: 'middle', horizontal: 'center' };
       row.getCell('role').font = { bold: true };
-      row.getCell('typeLabel').font = {
-        bold: true,
-        color: { argb: isIncome ? 'FF059669' : 'FFDC2626' }
-      };
+      row.getCell('typeLabel').font = { bold: true, color: { argb: colorArgb } };
 
       const amountCell = row.getCell('amount');
       amountCell.numFmt = RUPIAH_FMT;
       amountCell.alignment = { vertical: 'middle', horizontal: 'right' };
-      amountCell.font = {
-        bold: true,
-        color: { argb: isIncome ? 'FF059669' : 'FFDC2626' }
-      };
+      amountCell.font = { bold: true, color: { argb: colorArgb } };
 
       if (index % 2 === 1) {
         row.eachCell((cell) => {
@@ -205,39 +224,46 @@ export async function GET(request) {
 
     txSheet.autoFilter = {
       from: 'A1',
-      to: `H${Math.max(transactions.length + 1, 1)}`
+      to: `I${Math.max(transactions.length + 1, 1)}`
     };
 
     /* ==================== SHEET 2: RINGKASAN ==================== */
     const sumSheet = workbook.addWorksheet('Ringkasan');
     sumSheet.columns = [
-      { width: 26 },
+      { width: 28 },
       { width: 20 },
       { width: 20 },
-      { width: 16 }
+      { width: 20 },
+      { width: 14 }
     ];
 
     const titleRow = sumSheet.addRow([`ParadisaLand — Laporan Keuangan (${periodTitle})`]);
     titleRow.font = { bold: true, size: 14, color: { argb: 'FF602626' } };
     titleRow.height = 28;
-    sumSheet.mergeCells('A1:D1');
+    sumSheet.mergeCells('A1:E1');
     sumSheet.addRow([]);
 
-    const mainHeader = sumSheet.addRow(['Ringkasan Utama', 'Nominal', 'Keterangan', '']);
+    const mainHeader = sumSheet.addRow(['Ringkasan Utama', 'Nominal', 'Keterangan', '', '']);
     styleHeaderRow(mainHeader);
     mainHeader.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
 
     const summaryRows = [
       ['Total Pemasukan', totalIncome, `${transactions.filter((t) => t.type === 'income').length} transaksi`, 'FF059669'],
       ['Total Pengeluaran', totalExpense, `${transactions.filter((t) => t.type === 'expense').length} transaksi`, 'FFDC2626'],
-      ['Saldo Bulan Ini', balance, balance >= 0 ? 'Surplus' : 'Defisit', balance >= 0 ? 'FF059669' : 'FFDC2626'],
-      ['Target Budget Bulanan', budgetLimit, budgetLimit > 0 ? `${Math.round((totalExpense / budgetLimit) * 100)}% terpakai` : 'Belum diatur', 'FF0F172A']
+      ['Saldo Periode', balance, balance >= 0 ? 'Surplus' : 'Defisit', balance >= 0 ? 'FF059669' : 'FFDC2626'],
+      ['Total Transfer Antar Dompet', totalTransfer, `${transactions.filter((t) => t.type === 'transfer').length} transaksi (tidak dihitung keluar/masuk)`, 'FF2563EB'],
+      [
+        `Target Budget (${month})`,
+        budgetLimit,
+        budgetLimit > 0 ? `${Math.round((cycleExpense / budgetLimit) * 100)}% terpakai pada siklus ${month}` : 'Belum diatur',
+        'FF0F172A'
+      ]
     ];
 
     summaryRows.forEach(([label, value, info, color]) => {
       const r = sumSheet.addRow([label, value, info]);
       r.height = 21;
-      r.getCell(1).font = { bold: label === 'Saldo Bulan Ini' };
+      r.getCell(1).font = { bold: label === 'Saldo Periode' };
       r.getCell(2).numFmt = RUPIAH_FMT;
       r.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
       r.getCell(2).font = { bold: true, color: { argb: color } };
@@ -245,15 +271,14 @@ export async function GET(request) {
     });
 
     sumSheet.addRow([]);
-    const roleHeader = sumSheet.addRow(['Per Anggota Keluarga', 'Pengeluaran', 'Pemasukan', 'Transaksi']);
+    const roleHeader = sumSheet.addRow(['Per Anggota / Role', 'Pengeluaran', 'Pemasukan', 'Transaksi', '']);
     styleHeaderRow(roleHeader, 'FF2563EB');
     roleHeader.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
     roleHeader.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
     roleHeader.getCell(4).alignment = { vertical: 'middle', horizontal: 'center' };
 
-    ROLES.forEach((roleObj) => {
-      const st = statsByRole[roleObj.id];
-      const r = sumSheet.addRow([roleObj.label, st.expense, st.income, st.count]);
+    Object.entries(statsByRole).forEach(([roleLabel, st]) => {
+      const r = sumSheet.addRow([roleLabel, st.expense, st.income, st.count]);
       r.height = 20;
       r.getCell(1).font = { bold: true };
       r.getCell(2).numFmt = RUPIAH_FMT;
@@ -264,21 +289,25 @@ export async function GET(request) {
     });
 
     sumSheet.addRow([]);
-    const walletHeader = sumSheet.addRow(['Per Dompet / Metode', 'Pengeluaran', 'Pemasukan', 'Transaksi']);
+    const walletHeader = sumSheet.addRow(['Per Dompet / Sumber Dana', 'Pengeluaran', 'Pemasukan', 'Saldo Aktual', 'Transaksi']);
     styleHeaderRow(walletHeader, 'FF0F766E');
     walletHeader.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
     walletHeader.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
-    walletHeader.getCell(4).alignment = { vertical: 'middle', horizontal: 'center' };
+    walletHeader.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
+    walletHeader.getCell(5).alignment = { vertical: 'middle', horizontal: 'center' };
 
-    WALLETS.forEach((w) => {
-      const st = statsByWallet[w];
-      const r = sumSheet.addRow([w, st.expense, st.income, st.count]);
+    Object.entries(statsByWallet).forEach(([w, st]) => {
+      const actualBal = balanceByWallet[w] ?? 0;
+      const r = sumSheet.addRow([w, st.expense, st.income, actualBal, st.count]);
       r.height = 20;
       r.getCell(2).numFmt = RUPIAH_FMT;
       r.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
       r.getCell(3).numFmt = RUPIAH_FMT;
       r.getCell(3).alignment = { vertical: 'middle', horizontal: 'right' };
-      r.getCell(4).alignment = { vertical: 'middle', horizontal: 'center' };
+      r.getCell(4).numFmt = RUPIAH_FMT;
+      r.getCell(4).alignment = { vertical: 'middle', horizontal: 'right' };
+      r.getCell(4).font = { bold: true };
+      r.getCell(5).alignment = { vertical: 'middle', horizontal: 'center' };
     });
 
     /* ==================== SHEET 3: BUDGET KATEGORI ==================== */
@@ -288,7 +317,7 @@ export async function GET(request) {
     budgetSheet.columns = [
       { header: 'Kategori', width: 24 },
       { header: 'Target Budget', width: 18 },
-      { header: 'Terpakai', width: 18 },
+      { header: `Terpakai (${month})`, width: 18 },
       { header: 'Sisa / Lebih', width: 18 },
       { header: 'Terpakai (%)', width: 14 },
       { header: 'Status', width: 16 }
@@ -298,12 +327,13 @@ export async function GET(request) {
       budgetSheet.getCell(addr).alignment = { vertical: 'middle', horizontal: 'right' };
     });
 
+    const masterCatNames = catDocs.length > 0 ? catDocs.map((c) => c.name) : CATEGORIES.expense;
     const allCats = Array.from(
-      new Set([...CATEGORIES.expense, ...Object.keys(expenseByCat), ...Object.keys(categoryLimits)])
+      new Set([...masterCatNames, ...Object.keys(expenseByCatCycle), ...Object.keys(categoryLimits)])
     );
     allCats.forEach((cat) => {
       const limit = Math.round(Number(categoryLimits[cat]) || 0);
-      const spent = Math.round(Number(expenseByCat[cat]) || 0);
+      const spent = Math.round(Number(expenseByCatCycle[cat]) || 0);
       if (limit === 0 && spent === 0) return;
 
       const diff = limit > 0 ? limit - spent : 0;

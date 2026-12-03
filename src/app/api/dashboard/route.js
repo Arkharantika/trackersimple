@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getDb } from '@/lib/mongodb';
+import { requireAuth, serializeUser } from '@/lib/auth';
 import {
   countDaysInclusive,
   getCycleDateRange,
@@ -10,6 +10,12 @@ import {
   shiftDateDays,
   shiftMonth
 } from '@/lib/constants';
+import {
+  computeWalletBalances,
+  mapTransaction,
+  serializeCategory,
+  serializeWallet
+} from '@/lib/serializers';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,10 +37,12 @@ function normalizeDate(value) {
 
 export async function GET(request) {
   try {
-    const { searchParams } = new URL(request.url);
-    const db = await getDb();
+    const { db, user: currentUser, errorResponse } = await requireAuth();
+    if (errorResponse) return errorResponse;
 
-    // Ambil pengaturan siklus awal bulan dari MongoDB (dipakai bersama seluruh keluarga)
+    const { searchParams } = new URL(request.url);
+
+    // Ambil pengaturan siklus awal bulan dari MongoDB
     const settingsDoc = await db.collection('settings').findOne({ key: 'app_settings' });
     const cycleStartDay = normalizeCycleStartDay(settingsDoc ? settingsDoc.cycleStartDay : 1);
 
@@ -74,7 +82,6 @@ export async function GET(request) {
     const trendStart = getCycleDateRange(sixMonths[0], cycleStartDay).startDate;
     const trendEnd = getCycleDateRange(sixMonths[sixMonths.length - 1], cycleStartDay).endDate;
 
-    // Query transaksi sesuai periode ringkasan yang dipilih
     let periodFilter = { date: { $gte: cycleRange.startDate, $lte: cycleRange.endDate } };
     if (rangeMode === 'all') {
       periodFilter = {};
@@ -100,7 +107,11 @@ export async function GET(request) {
       trendDocs,
       budgetDoc,
       recurringDocs,
-      goalDocs
+      goalDocs,
+      categoryDocs,
+      walletDocs,
+      walletAggRows,
+      userDocs
     ] = await Promise.all([
       db.collection('transactions').find(periodFilter).sort({ date: -1, createdAt: -1 }).toArray(),
       rangeMode === 'month'
@@ -114,7 +125,12 @@ export async function GET(request) {
         ? db
             .collection('transactions')
             .aggregate([
-              { $match: { date: { $gte: prevCustomRange.startDate, $lte: prevCustomRange.endDate } } },
+              {
+                $match: {
+                  date: { $gte: prevCustomRange.startDate, $lte: prevCustomRange.endDate },
+                  type: { $in: ['income', 'expense'] }
+                }
+              },
               { $group: { _id: '$type', total: { $sum: '$amount' } } }
             ])
             .toArray()
@@ -129,43 +145,40 @@ export async function GET(request) {
       db
         .collection('transactions')
         .find(
-          { date: { $gte: trendStart, $lte: trendEnd } },
+          { date: { $gte: trendStart, $lte: trendEnd }, type: { $in: ['income', 'expense'] } },
           { projection: { date: 1, type: 1, amount: 1 } }
         )
         .toArray(),
       db.collection('budgets').findOne({ month }),
       db.collection('recurring').find({}).sort({ dayOfMonth: 1, createdAt: 1 }).toArray(),
-      db.collection('goals').find({}).sort({ createdAt: -1 }).toArray()
+      db.collection('goals').find({}).sort({ createdAt: -1 }).toArray(),
+      db.collection('categories').find({}).sort({ type: 1, sortOrder: 1, name: 1 }).toArray(),
+      db.collection('wallets').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
+      db
+        .collection('transactions')
+        .aggregate([
+          {
+            $group: {
+              _id: { type: '$type', wallet: '$wallet', toWallet: '$toWallet' },
+              total: { $sum: '$amount' }
+            }
+          }
+        ])
+        .toArray(),
+      db.collection('users').find({}).sort({ isAdmin: -1, createdAt: 1 }).toArray()
     ]);
 
-    const mapTx = (doc) => {
-      const role = normalizeRole(doc.role || doc.createdBy, 'Suami');
-      return {
-        id: doc._id.toString(),
-        date: doc.date || '',
-        month: doc.month || (doc.date ? String(doc.date).slice(0, 7) : month),
-        type: doc.type === 'income' ? 'income' : 'expense',
-        category: doc.category || 'Lainnya',
-        amount: Math.round(Number(doc.amount) || 0),
-        note: doc.note || '',
-        role,
-        wallet: normalizeWallet(doc.wallet),
-        createdBy: doc.createdBy || role,
-        recurringId: doc.recurringId || '',
-        createdAt: doc.createdAt || ''
-      };
-    };
+    const transactions = periodDocs.map((d) => mapTransaction(d, month));
+    const monthTransactions = rangeMode === 'month' ? transactions : (cycleDocs || []).map((d) => mapTransaction(d, month));
+    const feedTransactions = feedDocs.map((d) => mapTransaction(d, month));
 
-    const transactions = periodDocs.map(mapTx);
-    const monthTransactions = rangeMode === 'month' ? transactions : (cycleDocs || []).map(mapTx);
-    const feedTransactions = feedDocs.map(mapTx);
-
-    // Hitung tren 6 bulan mengikuti siklus awal bulan (cycleStartDay)
+    // Hitung tren 6 bulan mengikuti siklus awal bulan (tanpa memasukkan transfer)
     const trendMap = {};
     sixMonths.forEach((m) => {
       trendMap[m] = { month: m, income: 0, expense: 0, balance: 0 };
     });
     trendDocs.forEach((doc) => {
+      if (doc.type === 'transfer') return;
       const cycleM = getCycleMonthForDate(doc.date, cycleStartDay);
       if (!trendMap[cycleM]) return;
       const val = Math.round(Number(doc.amount) || 0);
@@ -188,7 +201,7 @@ export async function GET(request) {
       prevCustomAgg.forEach((row) => {
         const val = Math.round(Number(row.total) || 0);
         if (row._id === 'income') inc += val;
-        else exp += val;
+        else if (row._id === 'expense') exp += val;
       });
       prevSummary = { income: inc, expense: exp, balance: inc - exp };
     }
@@ -207,6 +220,7 @@ export async function GET(request) {
       type: doc.type === 'income' ? 'income' : 'expense',
       amount: Math.round(Number(doc.amount) || 0),
       category: doc.category || 'Tagihan & Utilitas',
+      subCategory: String(doc.subCategory || ''),
       wallet: normalizeWallet(doc.wallet),
       role: normalizeRole(doc.role, 'Suami'),
       dayOfMonth: Math.min(28, Math.max(1, Number(doc.dayOfMonth) || 1))
@@ -222,7 +236,17 @@ export async function GET(request) {
       note: doc.note || ''
     }));
 
+    const categories = categoryDocs.map(serializeCategory);
+    const wallets = walletDocs.map(serializeWallet);
+    const walletBalances = computeWalletBalances(walletDocs, walletAggRows);
+    const users = userDocs.map(serializeUser);
+
     return NextResponse.json({
+      currentUser,
+      users,
+      categories,
+      wallets,
+      walletBalances,
       month,
       cycleStartDay,
       cycleRange,

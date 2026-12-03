@@ -1,17 +1,19 @@
 import { NextResponse } from 'next/server';
-import { getDb } from '@/lib/mongodb';
+import { requireAuth } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request) {
   try {
+    const { db, errorResponse } = await requireAuth();
+    if (errorResponse) return errorResponse;
+
     const { searchParams } = new URL(request.url);
     const month = String(searchParams.get('month') || '').trim();
     if (!/^\d{4}-\d{2}$/.test(month)) {
       return NextResponse.json({ error: 'Format bulan harus YYYY-MM.' }, { status: 400 });
     }
 
-    const db = await getDb();
     const doc = await db.collection('budgets').findOne({ month });
 
     return NextResponse.json({
@@ -29,12 +31,60 @@ export async function GET(request) {
 
 export async function PUT(request) {
   try {
+    const { db, user, errorResponse } = await requireAuth();
+    if (errorResponse) return errorResponse;
+
     const body = await request.json();
     const month = String(body.month || '').trim();
-    const updatedBy = String(body.updatedBy || '').trim().slice(0, 30);
+    const updatedBy = String(body.updatedBy || user.name || user.role || '').trim().slice(0, 40);
 
     if (!/^\d{4}-\d{2}$/.test(month)) {
       return NextResponse.json({ error: 'Format bulan harus YYYY-MM.' }, { status: 400 });
+    }
+
+    // Mode salin budget dari bulan sebelumnya
+    if (body.copyFromMonth) {
+      const sourceMonth = String(body.copyFromMonth).trim();
+      if (!/^\d{4}-\d{2}$/.test(sourceMonth)) {
+        return NextResponse.json({ error: 'Format bulan sumber tidak valid.' }, { status: 400 });
+      }
+      const sourceDoc = await db.collection('budgets').findOne({ month: sourceMonth });
+      if (!sourceDoc) {
+        return NextResponse.json(
+          { error: `Belum ada pengaturan budget di bulan ${sourceMonth} untuk disalin.` },
+          { status: 404 }
+        );
+      }
+
+      const cleanLimits = {};
+      if (sourceDoc.categoryLimits && typeof sourceDoc.categoryLimits === 'object') {
+        Object.entries(sourceDoc.categoryLimits).forEach(([cat, val]) => {
+          const num = Math.round(Number(val) || 0);
+          if (cat && num > 0) cleanLimits[cat] = num;
+        });
+      }
+
+      const limit = Math.round(Number(sourceDoc.limit) || 0);
+      await db.collection('budgets').updateOne(
+        { month },
+        {
+          $set: {
+            month,
+            limit,
+            categoryLimits: cleanLimits,
+            updatedBy,
+            updatedAt: new Date().toISOString()
+          }
+        },
+        { upsert: true }
+      );
+
+      return NextResponse.json({
+        ok: true,
+        month,
+        limit,
+        categoryLimits: cleanLimits
+      });
     }
 
     const setFields = {
@@ -62,7 +112,6 @@ export async function PUT(request) {
       setFields.categoryLimits = cleanMap;
     }
 
-    const db = await getDb();
     await db.collection('budgets').updateOne(
       { month },
       { $set: setFields },

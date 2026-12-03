@@ -1,19 +1,21 @@
 import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
-import { getDb } from '@/lib/mongodb';
+import { requireAuth } from '@/lib/auth';
 import { normalizeRole } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
 
 export async function PATCH(request, { params }) {
   try {
+    const { db, user, errorResponse } = await requireAuth();
+    if (errorResponse) return errorResponse;
+
     const { id } = await params;
     if (!ObjectId.isValid(id)) {
       return NextResponse.json({ error: 'ID target tidak valid.' }, { status: 400 });
     }
 
     const body = await request.json();
-    const db = await getDb();
 
     // Mode tambah nabung cepat (+addAmount)
     if (body.addAmount !== undefined) {
@@ -38,7 +40,7 @@ export async function PATCH(request, { params }) {
     const targetAmount = Math.round(Number(body.targetAmount) || 0);
     const currentAmount = Math.max(0, Math.round(Number(body.currentAmount) || 0));
     const deadline = String(body.deadline || '').trim();
-    const ownerRole = normalizeRole(body.ownerRole, 'Suami');
+    const ownerRole = normalizeRole(body.ownerRole || user.role, user.role);
     const note = String(body.note || '').trim().slice(0, 120);
 
     if (!title || targetAmount <= 0) {
@@ -74,12 +76,14 @@ export async function PATCH(request, { params }) {
 
 export async function DELETE(_request, { params }) {
   try {
+    const { db, errorResponse } = await requireAuth();
+    if (errorResponse) return errorResponse;
+
     const { id } = await params;
     if (!ObjectId.isValid(id)) {
       return NextResponse.json({ error: 'ID target tidak valid.' }, { status: 400 });
     }
 
-    const db = await getDb();
     const result = await db.collection('goals').deleteOne({ _id: new ObjectId(id) });
     if (result.deletedCount === 0) {
       return NextResponse.json({ error: 'Target tabungan tidak ditemukan.' }, { status: 404 });

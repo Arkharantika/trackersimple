@@ -1,6 +1,6 @@
 # ParadisaLand — Keuangan Keluarga
 
-Aplikasi pencatatan, analitik, dan perencanaan keuangan keluarga bersama berbasis **Next.js 14 (App Router)**, **MUI v5 + Design System Light/Dark Mode**, **ApexCharts**, dan **MongoDB Atlas**. Dirancang tanpa dinding login email agar anggota keluarga (`Suami`, `Istri`, `Anak`) cukup membuka satu URL dari HP, laptop, atau PC dan langsung terhubung ke **1 database MongoDB bersama**.
+Aplikasi pencatatan, analitik, dan perencanaan keuangan keluarga bersama berbasis **Next.js 14 (App Router)**, **MUI v5 + Design System Light/Dark Mode**, **ApexCharts**, **PWA**, dan **MongoDB Atlas**. Menggunakan sistem **Login PIN 6 Digit** tanpa ribet email/password sehingga aman dari akses publik namun tetap instan di HP keluarga.
 
 - **Live App (Vercel):** https://trackersimple.vercel.app
 - **Repository:** https://github.com/Arkharantika/trackersimple
@@ -9,17 +9,21 @@ Aplikasi pencatatan, analitik, dan perencanaan keuangan keluarga bersama berbasi
 
 ## Fitur Utama
 
+- **Login PIN 6 Digit & Manajemen User (`/login`, `/users`)**:
+  - Masuk instan dengan 6 digit PIN (sesi cookie `HttpOnly` 90 hari), PIN Admin default `354313`.
+  - Admin dapat menambah, mengedit role & badge, mereset PIN, menonaktifkan, atau menghapus akun anggota keluarga.
+  - Member dapat melihat semua transaksi keluarga, namun hanya bisa mengedit/menghapus transaksi miliknya sendiri (Admin bebas semua).
+- **Master Data Fleksibel (`/master-data`, khusus Admin)**:
+  - Kelola **Kategori Pengeluaran**, **Kategori Pemasukan**, **Sub-Kategori** per kategori, serta **Dompet / Sumber Dana** beserta saldo awalnya.
+  - Perubahan nama otomatis menyelaraskan transaksi lama; penghapusan item yang sudah terpakai otomatis diarsipkan agar histori tetap utuh.
 - **Ringkasan & Input (`/`)**:
-  - 4 kartu KPI hero (Saldo, Total Pemasukan, Total Pengeluaran, Rata-rata/Hari + estimasi akhir siklus).
-  - **Filter Periode & Rentang Tanggal Bebas** (`Bulan Dipilih`, `7 Hari Terakhir`, `30 Hari Terakhir`, `Semua Waktu`, serta input tanggal `Dari` – `Sampai`).
-  - **Pengaturan Awal Bulan Kustom (Tgl 1–31)** tersinkron di MongoDB (mis. siklus gajian tgl 25–24, aman untuk bulan pendek seperti Februari).
-  - **Role Anggota Keluarga (`Suami`, `Istri`, `Anak`)** & **4 Dompet** (`Cash / Tunai`, `Transfer Bank`, `E-Wallet / QRIS`, `Kartu Kredit`).
-  - **Riwayat Transaksi Lintas Bulan** bergaya mobile banking dengan sticky header per bulan, kolom tanggal bertumpuk, infinite scroll, pencarian & filter lengkap, serta edit/hapus via modal standar.
-- **Analitik & Grafik (`/analitik`)**: Grafik **ApexCharts** interaktif (tren 6 siklus terakhir, donut kategori, pengeluaran harian, kontribusi per anggota keluarga, dan breakdown per dompet) adaptif Light/Dark Mode.
-- **Budget Kategori (`/budget-kategori`)**: Amplop anggaran per kategori pengeluaran lengkap dengan status `Aman` / `Waspada` / `Over` dan peringatan di halaman utama.
-- **Rutin & Tabungan (`/rutin-tabungan`)**: Template tagihan/pemasukan rutin dengan pencatatan 1 klik per bulan serta target tabungan keluarga + modal `+ Nabung`.
-- **Export Excel 4-Sheet (`.xlsx`)**: Laporan terformat Rupiah berisi sheet `Transaksi`, `Ringkasan`, `Budget Kategori`, dan `Target Tabungan`.
-- **Light & Dark Mode**: Switch tema langsung dari menu akun di kanan atas header.
+  - 4 kartu KPI hero, saldo aktual per dompet, **Transfer Antar Dompet** (tidak merusak total keluar/masuk), input kategori & **sub-kategori**, serta preset nominal cepat.
+  - **Filter Periode & Rentang Tanggal Bebas** + **Pengaturan Awal Bulan Kustom (Tgl 1–31)**.
+  - **Riwayat Transaksi Lintas Bulan** dengan pencarian & filter **server-side** (Teks, Role, Tipe, Dompet, Kategori, Sub-Kategori) di seluruh histori MongoDB.
+- **Analitik & Grafik (`/analitik`)**: Grafik **ApexCharts** interaktif (tren 6 siklus, donut kategori + rincian sub-kategori, pengeluaran harian, kontribusi per anggota, dan saldo aktual per dompet).
+- **Budget Kategori (`/budget-kategori`)**: Amplop anggaran per kategori dari Master Data + tombol **Salin dari Bulan Lalu** 1 klik.
+- **Rutin & Tabungan (`/rutin-tabungan`)**: Tambah & **edit** template tagihan/pemasukan rutin (pencatatan 1 klik akurat sesuai siklus gajian) serta kelola & **edit** target tabungan + modal `+ Nabung` dengan pilihan dompet.
+- **Export Excel 4-Sheet (`.xlsx`) & PWA**: Laporan Excel menyertakan Sub-Kategori, Transfer, dan Saldo Dompet; siap dipasang ke layar utama HP (*Add to Home Screen*).
 
 ---
 

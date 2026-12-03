@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -13,7 +13,9 @@ import Typography from '@mui/material/Typography';
 import {
   ArrowClockwise as IconRefresh,
   ArrowDownLeft as IconIncome,
+  ArrowRight as IconArrowRight,
   ArrowUpRight as IconExpense,
+  ArrowsLeftRight as IconTransfer,
   CalendarBlank as IconCalendar,
   DownloadSimple as IconDownload,
   Gear as IconGear,
@@ -22,7 +24,8 @@ import {
   Plus as IconPlus,
   Trash as IconTrash,
   TrendUp as IconTrend,
-  Wallet as IconWallet
+  Wallet as IconWallet,
+  X as IconClose
 } from '@phosphor-icons/react';
 
 import PageHeader from 'ui-component/extended/PageHeader';
@@ -35,17 +38,15 @@ import EmptyState from 'ui-component/extended/EmptyState';
 import { LippoLinearProgress } from 'ui-component/extended/LippoProgress';
 
 import { useTracker } from 'contexts/TrackerContext';
-import EditTransactionModal from 'components/paradisa/EditTransactionModal';
+import EditTransactionModal, { EditTransactionPayload } from 'components/paradisa/EditTransactionModal';
 import BudgetTargetModal from 'components/paradisa/BudgetTargetModal';
 import {
-  CATEGORIES,
   PeriodPreset,
   QUICK_AMOUNTS,
-  ROLES,
-  RoleId,
+  TRANSFER_CATEGORY,
   Transaction,
   TxType,
-  WALLETS,
+  canUserModifyTransaction,
   formatCompactRupiah,
   formatDateDisplay,
   formatNumericInput,
@@ -57,7 +58,7 @@ import {
   parseNumericInput
 } from 'lib/constants';
 
-// ==============================|| KPI HERO CARD (gaya ModuleTotal Sample Dashboard) ||============================== //
+// ==============================|| KPI HERO CARD ||============================== //
 
 function HeroStatCard({
   label,
@@ -161,6 +162,15 @@ function HeroStatCard({
 
 export default function OverviewPage() {
   const {
+    currentUser,
+    users,
+    categories,
+    activeExpenseCategories,
+    activeIncomeCategories,
+    activeWallets,
+    walletBalances,
+    roleOptions,
+    getSubCategoriesFor,
     month,
     cycleStartDay,
     cycleRange,
@@ -195,9 +205,11 @@ export default function OverviewPage() {
 
   // Form tambah transaksi
   const [formType, setFormType] = useState<TxType>('expense');
-  const [formRole, setFormRole] = useState<RoleId>(activeRole);
+  const [formRole, setFormRole] = useState<string>(activeRole);
   const [amountInput, setAmountInput] = useState('');
-  const [category, setCategory] = useState(CATEGORIES.expense[0]);
+  const [category, setCategory] = useState('');
+  const [subCategory, setSubCategory] = useState('');
+  const [toWallet, setToWallet] = useState('');
   const [date, setDate] = useState<string>(() => getTodayDate());
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
@@ -205,9 +217,20 @@ export default function OverviewPage() {
   // Riwayat transaksi & filter
   const [historyScope, setHistoryScope] = useState<'all' | 'period'>('all');
   const [filterType, setFilterType] = useState<'all' | TxType>('all');
-  const [filterRole, setFilterRole] = useState<'all' | RoleId>('all');
+  const [filterRole, setFilterRole] = useState<string>('all');
   const [filterWallet, setFilterWallet] = useState<string>('all');
+  const [filterCategory, setFilterCategory] = useState<string>('all');
+  const [filterSubCategory, setFilterSubCategory] = useState<string>('all');
   const [filterSearch, setFilterSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  // State pencarian server-side saat filter aktif di mode "Semua Bulan"
+  const [serverFeed, setServerFeed] = useState<Transaction[]>([]);
+  const [serverTotal, setServerTotal] = useState<number>(0);
+  const [serverHasMore, setServerHasMore] = useState<boolean>(false);
+  const [searchingServer, setSearchingServer] = useState<boolean>(false);
+  const [loadingMoreServer, setLoadingMoreServer] = useState<boolean>(false);
+  const [serverRefreshTick, setServerRefreshTick] = useState<number>(0);
 
   // Modals
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
@@ -222,6 +245,25 @@ export default function OverviewPage() {
     setFormRole(activeRole);
   }, [activeRole]);
 
+  // Sinkronkan default kategori saat master kategori ter-load
+  useEffect(() => {
+    if (formType === 'transfer') return;
+    const list = formType === 'income' ? activeIncomeCategories : activeExpenseCategories;
+    if (list.length > 0 && !list.some((c) => c.name === category)) {
+      setCategory(list[0].name);
+      setSubCategory('');
+    }
+  }, [formType, activeExpenseCategories, activeIncomeCategories, category]);
+
+  // Pastikan toWallet selalu berbeda dari wallet asal
+  useEffect(() => {
+    if (activeWallets.length < 2) return;
+    if (!toWallet || toWallet === wallet || !activeWallets.some((w) => w.name === toWallet)) {
+      const other = activeWallets.find((w) => w.name !== wallet);
+      if (other) setToWallet(other.name);
+    }
+  }, [activeWallets, wallet, toWallet]);
+
   useEffect(() => {
     const today = getTodayDate();
     if (today >= cycleRange.startDate && today <= cycleRange.endDate) {
@@ -231,24 +273,153 @@ export default function OverviewPage() {
     }
   }, [cycleRange.startDate, cycleRange.endDate]);
 
-  // Infinite scroll untuk daftar lintas bulan
+  // Debounce teks pencarian 300ms untuk server-side query
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(filterSearch.trim()), 300);
+    return () => clearTimeout(t);
+  }, [filterSearch]);
+
+  const hasActiveFilter = Boolean(
+    debouncedSearch ||
+      filterType !== 'all' ||
+      filterRole !== 'all' ||
+      filterWallet !== 'all' ||
+      filterCategory !== 'all' ||
+      filterSubCategory !== 'all'
+  );
+
+  const isServerQueryMode = historyScope === 'all' && hasActiveFilter;
+
+  const buildFilterQueryParams = useCallback(
+    (skip = 0) => {
+      const params = new URLSearchParams({ scope: 'all', skip: String(skip), limit: '80' });
+      if (debouncedSearch) params.set('search', debouncedSearch);
+      if (filterType !== 'all') params.set('type', filterType);
+      if (filterRole !== 'all') params.set('role', filterRole);
+      if (filterWallet !== 'all') params.set('wallet', filterWallet);
+      if (filterCategory !== 'all') params.set('category', filterCategory);
+      if (filterSubCategory !== 'all') params.set('subCategory', filterSubCategory);
+      return params;
+    },
+    [debouncedSearch, filterType, filterRole, filterWallet, filterCategory, filterSubCategory]
+  );
+
+  // Server-side search lintas seluruh histori MongoDB ketika filter aktif pada mode Semua Bulan
+  useEffect(() => {
+    if (!isServerQueryMode) return;
+    const controller = new AbortController();
+    setSearchingServer(true);
+    fetch(`/api/transactions?${buildFilterQueryParams(0).toString()}`, {
+      cache: 'no-store',
+      signal: controller.signal
+    })
+      .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
+      .then(({ ok, data }) => {
+        if (!ok) throw new Error(data.error || 'Gagal mencari transaksi.');
+        setServerFeed(Array.isArray(data.transactions) ? data.transactions : []);
+        setServerTotal(Number(data.total || 0));
+        setServerHasMore(Boolean(data.hasMore));
+      })
+      .catch((err: any) => {
+        if (err?.name !== 'AbortError') {
+          notify(err?.message || 'Gagal mencari transaksi.', 'error');
+        }
+      })
+      .finally(() => setSearchingServer(false));
+
+    return () => controller.abort();
+  }, [isServerQueryMode, buildFilterQueryParams, serverRefreshTick, notify]);
+
+  const loadMoreServerFeed = useCallback(async () => {
+    if (loadingMoreServer || !serverHasMore) return;
+    setLoadingMoreServer(true);
+    try {
+      const res = await fetch(`/api/transactions?${buildFilterQueryParams(serverFeed.length).toString()}`, {
+        cache: 'no-store'
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal memuat hasil lainnya.');
+      const nextItems: Transaction[] = Array.isArray(data.transactions) ? data.transactions : [];
+      setServerFeed((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        const merged = [...prev];
+        nextItems.forEach((item) => {
+          if (!seen.has(item.id)) merged.push(item);
+        });
+        return merged;
+      });
+      setServerTotal(Number(data.total || 0));
+      setServerHasMore(Boolean(data.hasMore));
+    } catch (err: any) {
+      notify(err?.message || 'Gagal memuat hasil lainnya.', 'error');
+    } finally {
+      setLoadingMoreServer(false);
+    }
+  }, [loadingMoreServer, serverHasMore, buildFilterQueryParams, serverFeed.length, notify]);
+
+  const activeHasMore = isServerQueryMode ? serverHasMore : historyScope === 'all' ? feedHasMore : false;
+  const activeLoadingMore = isServerQueryMode ? loadingMoreServer : loadingMore;
+  const triggerLoadMore = isServerQueryMode ? loadMoreServerFeed : loadMoreFeed;
+
+  // Infinite scroll untuk daftar lintas bulan (baik feed normal maupun hasil filter server-side)
   useEffect(() => {
     const sentinel = loadMoreRef.current;
-    if (!sentinel || historyScope !== 'all' || !feedHasMore) return;
+    if (!sentinel || historyScope !== 'all' || !activeHasMore) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0]?.isIntersecting) loadMoreFeed();
+        if (entries[0]?.isIntersecting) triggerLoadMore();
       },
       { root: feedScrollRef.current, rootMargin: '120px' }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [historyScope, feedHasMore, loadMoreFeed]);
+  }, [historyScope, activeHasMore, triggerLoadMore]);
+
+  const currentFormCategories = useMemo(
+    () => (formType === 'income' ? activeIncomeCategories : activeExpenseCategories),
+    [formType, activeExpenseCategories, activeIncomeCategories]
+  );
+
+  const currentFormSubs = useMemo(() => {
+    if (formType === 'transfer') return [];
+    return getSubCategoriesFor(formType, category);
+  }, [formType, category, getSubCategoriesFor]);
+
+  // Daftar kategori & sub-kategori untuk toolbar filter riwayat
+  const allFilterCategoryNames = useMemo(() => {
+    const names = new Set<string>();
+    categories.forEach((c) => {
+      if (filterType === 'all' || filterType === c.type) names.add(c.name);
+    });
+    if (filterType === 'all' || filterType === 'transfer') {
+      names.add(TRANSFER_CATEGORY);
+    }
+    return Array.from(names);
+  }, [categories, filterType]);
+
+  const filterSubOptions = useMemo(() => {
+    if (filterCategory === 'all' || filterCategory === TRANSFER_CATEGORY) return [];
+    const matched = categories.filter((c) => c.name === filterCategory);
+    const set = new Set<string>();
+    matched.forEach((c) => c.subCategories.forEach((s) => set.add(s)));
+    return Array.from(set);
+  }, [categories, filterCategory]);
 
   function handleSelectType(nextType: TxType) {
     setFormType(nextType);
-    const list = CATEGORIES[nextType];
-    if (!list.includes(category)) setCategory(list[0]);
+    if (nextType === 'transfer') {
+      setSubCategory('');
+      if (!toWallet || toWallet === wallet) {
+        const other = activeWallets.find((w) => w.name !== wallet);
+        if (other) setToWallet(other.name);
+      }
+      return;
+    }
+    const list = nextType === 'income' ? activeIncomeCategories : activeExpenseCategories;
+    if (!list.some((c) => c.name === category)) {
+      setCategory(list[0]?.name || 'Lainnya');
+    }
+    setSubCategory('');
   }
 
   function handleQuickAmount(addVal: number) {
@@ -269,21 +440,34 @@ export default function OverviewPage() {
       notify('Pilih tanggal transaksi terlebih dahulu.', 'error', 'Tanggal Kosong');
       return;
     }
+    if (formType === 'transfer') {
+      if (!toWallet) {
+        notify('Pilih dompet tujuan untuk transfer.', 'error', 'Dompet Tujuan Kosong');
+        return;
+      }
+      if (toWallet === wallet) {
+        notify('Dompet asal dan dompet tujuan tidak boleh sama.', 'error', 'Dompet Sama');
+        return;
+      }
+    }
 
     setSaving(true);
     try {
+      const effectiveRole = currentUser?.isAdmin ? formRole : currentUser?.role || activeRole;
       const res = await fetch('/api/transactions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           type: formType,
           amount,
-          category,
+          category: formType === 'transfer' ? TRANSFER_CATEGORY : category,
+          subCategory: formType === 'transfer' ? '' : subCategory,
           date,
           note: note.trim(),
-          role: formRole,
-          createdBy: formRole,
-          wallet
+          role: effectiveRole,
+          createdBy: currentUser?.isAdmin ? effectiveRole : currentUser?.name || effectiveRole,
+          wallet,
+          toWallet: formType === 'transfer' ? toWallet : ''
         })
       });
       const data = await res.json();
@@ -291,8 +475,16 @@ export default function OverviewPage() {
 
       setAmountInput('');
       setNote('');
+      setSubCategory('');
       await fetchDashboard({}, true);
-      notify(`Transaksi ${formatRupiah(amount)} (${formRole}) berhasil dicatat.`, 'success', 'Tersimpan');
+      if (isServerQueryMode) setServerRefreshTick((n) => n + 1);
+      notify(
+        formType === 'transfer'
+          ? `Transfer ${formatRupiah(amount)} (${wallet} → ${toWallet}) berhasil dicatat.`
+          : `Transaksi ${formatRupiah(amount)} (${effectiveRole}) berhasil dicatat.`,
+        'success',
+        'Tersimpan'
+      );
     } catch (err: any) {
       notify(err?.message || 'Gagal menyimpan transaksi.', 'error');
     } finally {
@@ -300,19 +492,7 @@ export default function OverviewPage() {
     }
   }
 
-  async function handleSaveEdit(
-    id: string,
-    payload: {
-      type: TxType;
-      amount: number;
-      category: string;
-      date: string;
-      note: string;
-      role: RoleId;
-      wallet: string;
-      createdBy: string;
-    }
-  ) {
+  async function handleSaveEdit(id: string, payload: EditTransactionPayload) {
     const res = await fetch(`/api/transactions/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -322,6 +502,7 @@ export default function OverviewPage() {
     if (!res.ok) throw new Error(data.error || 'Gagal memperbarui transaksi.');
     setEditingTx(null);
     await fetchDashboard({}, true);
+    if (isServerQueryMode) setServerRefreshTick((n) => n + 1);
     notify('Perubahan transaksi berhasil disimpan.', 'success', 'Diperbarui');
   }
 
@@ -334,6 +515,7 @@ export default function OverviewPage() {
       if (!res.ok) throw new Error(data.error || 'Gagal menghapus transaksi.');
       setDeletingTx(null);
       await fetchDashboard({}, true);
+      if (isServerQueryMode) setServerRefreshTick((n) => n + 1);
       notify('Transaksi berhasil dihapus dari database.', 'success', 'Dihapus');
     } catch (err: any) {
       notify(err?.message || 'Gagal menghapus transaksi.', 'error');
@@ -342,21 +524,46 @@ export default function OverviewPage() {
     }
   }
 
-  const historySource = historyScope === 'all' ? feedTransactions : transactions;
+  function resetAllFilters() {
+    setFilterSearch('');
+    setDebouncedSearch('');
+    setFilterType('all');
+    setFilterRole('all');
+    setFilterWallet('all');
+    setFilterCategory('all');
+    setFilterSubCategory('all');
+  }
 
   const filteredTransactions = useMemo(() => {
+    if (isServerQueryMode) return serverFeed;
+
+    const source = historyScope === 'all' ? feedTransactions : transactions;
     const kw = filterSearch.trim().toLowerCase();
-    return historySource.filter((tx) => {
+    return source.filter((tx) => {
       if (filterType !== 'all' && tx.type !== filterType) return false;
-      if (filterRole !== 'all' && tx.role !== filterRole) return false;
-      if (filterWallet !== 'all' && tx.wallet !== filterWallet) return false;
+      if (filterRole !== 'all' && tx.role.toLowerCase() !== filterRole.toLowerCase()) return false;
+      if (filterWallet !== 'all' && tx.wallet !== filterWallet && tx.toWallet !== filterWallet) return false;
+      if (filterCategory !== 'all' && tx.category !== filterCategory) return false;
+      if (filterSubCategory !== 'all' && tx.subCategory !== filterSubCategory) return false;
       if (kw) {
-        const hay = `${tx.category} ${tx.note || ''} ${tx.date} ${tx.role} ${tx.wallet} ${getMonthFullLabel(tx.month)}`.toLowerCase();
+        const hay = `${tx.category} ${tx.subCategory || ''} ${tx.note || ''} ${tx.date} ${tx.role} ${tx.wallet} ${tx.toWallet || ''} ${getMonthFullLabel(tx.month)}`.toLowerCase();
         if (!hay.includes(kw)) return false;
       }
       return true;
     });
-  }, [historySource, filterType, filterRole, filterWallet, filterSearch]);
+  }, [
+    isServerQueryMode,
+    serverFeed,
+    historyScope,
+    feedTransactions,
+    transactions,
+    filterType,
+    filterRole,
+    filterWallet,
+    filterCategory,
+    filterSubCategory,
+    filterSearch
+  ]);
 
   const groupedHistory = useMemo(() => {
     const groups: { month: string; label: string; items: Transaction[]; income: number; expense: number }[] = [];
@@ -371,17 +578,23 @@ export default function OverviewPage() {
       const g = byMonth.get(mKey)!;
       g.items.push(tx);
       if (tx.type === 'income') g.income += tx.amount;
-      else g.expense += tx.amount;
+      else if (tx.type === 'expense') g.expense += tx.amount;
     });
     return groups;
   }, [filteredTransactions]);
 
-  const budgetPct = budgetLimit > 0 ? Math.round((metrics.expense / budgetLimit) * 100) : 0;
-  const budgetRemaining = budgetLimit - metrics.expense;
+  // Target Pengeluaran Bulanan selalu dihitung dari pengeluaran siklus bulan terpilih (metrics.monthExpense)
+  const budgetPct = budgetLimit > 0 ? Math.round((metrics.monthExpense / budgetLimit) * 100) : 0;
+  const budgetRemaining = budgetLimit - metrics.monthExpense;
   const safeDailyBudget =
     metrics.isCurrentMonth && budgetLimit > 0 && budgetRemaining > 0
       ? Math.floor(budgetRemaining / Math.max(1, metrics.remainingDays))
       : 0;
+
+  const activeWalletBalances = useMemo(
+    () => walletBalances.filter((wb) => wb.active),
+    [walletBalances]
+  );
 
   function renderDeltaBadge(current: number, previous: number, invertColor = false) {
     if (!previous || rangeMode === 'all') return null;
@@ -584,12 +797,12 @@ export default function OverviewPage() {
           />
         </Box>
 
-        {/* Target Pengeluaran Bulanan */}
+        {/* Target Pengeluaran Bulanan (selalu mengikuti siklus bulan terpilih) */}
         <FormSection
           title={`Target Pengeluaran Bulanan (${getMonthFullLabel(month)})`}
           subtitle={
             budgetLimit > 0
-              ? `Terpakai ${formatRupiah(metrics.expense)} dari target ${formatRupiah(budgetLimit)}`
+              ? `Terpakai ${formatRupiah(metrics.monthExpense)} dari target ${formatRupiah(budgetLimit)} (siklus ${getMonthFullLabel(month)})`
               : 'Belum ada target pengeluaran bulanan. Atur batas agar pengeluaran keluarga lebih terkendali.'
           }
           actions={
@@ -636,7 +849,7 @@ export default function OverviewPage() {
           )}
         </FormSection>
 
-        {/* Workspace 2 Kolom: Form Input + Per Anggota (Kiri) & Riwayat Transaksi Lintas Bulan (Kanan) */}
+        {/* Workspace 2 Kolom: Form Input + Saldo Dompet + Per Anggota (Kiri) & Riwayat Transaksi (Kanan) */}
         <Box
           sx={{
             display: 'grid',
@@ -645,17 +858,21 @@ export default function OverviewPage() {
             gridTemplateColumns: { xs: '1fr', lg: '410px minmax(0, 1fr)' }
           }}
         >
-          {/* KOLOM KIRI: Input Transaksi + Ringkasan Anggota */}
+          {/* KOLOM KIRI */}
           <Stack spacing="20px">
-            <FormSection title="Tambah Transaksi" subtitle="Catat pemasukan atau pengeluaran keluarga ke MongoDB">
+            <FormSection
+              title="Tambah Transaksi"
+              subtitle="Catat pengeluaran, pemasukan, atau transfer antar dompet ke MongoDB"
+            >
               <Box component="form" onSubmit={handleAddTransaction}>
                 <Stack spacing={2}>
-                  {/* Toggle Pengeluaran / Pemasukan */}
-                  <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
+                  {/* Toggle Pengeluaran / Pemasukan / Transfer */}
+                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
                     {(
                       [
                         ['expense', 'Pengeluaran', 'var(--color-accent-coral-background-fill)', 'var(--color-status-error-text)'],
-                        ['income', 'Pemasukan', 'var(--color-accent-green-background-fill)', 'var(--color-status-success-text)']
+                        ['income', 'Pemasukan', 'var(--color-accent-green-background-fill)', 'var(--color-status-success-text)'],
+                        ['transfer', 'Transfer', 'var(--color-accent-blue-background-fill)', 'var(--color-status-info-text)']
                       ] as const
                     ).map(([key, label, activeBg, activeFg]) => {
                       const active = formType === key;
@@ -669,7 +886,7 @@ export default function OverviewPage() {
                             height: 40,
                             borderRadius: '8px',
                             cursor: 'pointer',
-                            fontSize: '0.875rem',
+                            fontSize: '0.8125rem',
                             fontWeight: 600,
                             border: `1px solid ${active ? activeFg : 'var(--color-black-400)'}`,
                             bgcolor: active ? activeBg : 'transparent',
@@ -683,37 +900,47 @@ export default function OverviewPage() {
                     })}
                   </Box>
 
-                  {/* Role Pengisi */}
+                  {/* Role Pengisi: Admin bisa pilih siapa saja, Member otomatis atas nama akunnya */}
                   <Box>
                     <Typography sx={{ fontSize: '0.875rem', color: 'var(--color-text-primary)', mb: 0.5 }}>
                       Diisi Oleh
                     </Typography>
-                    <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
-                      {ROLES.map((r) => {
-                        const active = formRole === r.id;
-                        return (
-                          <Box
-                            key={r.id}
-                            component="button"
-                            type="button"
-                            onClick={() => setFormRole(r.id)}
-                            sx={{
-                              height: 36,
-                              borderRadius: '8px',
-                              cursor: 'pointer',
-                              fontSize: '0.8125rem',
-                              fontWeight: active ? 600 : 500,
-                              border: `1px solid ${active ? r.border : 'var(--color-black-400)'}`,
-                              bgcolor: active ? r.soft : 'transparent',
-                              color: active ? r.color : 'var(--color-text-secondary)',
-                              transition: 'all .15s ease'
-                            }}
-                          >
-                            {r.label}
-                          </Box>
-                        );
-                      })}
-                    </Box>
+                    {currentUser?.isAdmin ? (
+                      <Stack direction="row" flexWrap="wrap" gap={0.75}>
+                        {roleOptions.map((r) => {
+                          const active = formRole.toLowerCase() === r.id.toLowerCase();
+                          return (
+                            <Box
+                              key={r.id}
+                              component="button"
+                              type="button"
+                              onClick={() => setFormRole(r.id)}
+                              sx={{
+                                height: 34,
+                                px: 1.5,
+                                borderRadius: '8px',
+                                cursor: 'pointer',
+                                fontSize: '0.8125rem',
+                                fontWeight: active ? 600 : 500,
+                                border: `1px solid ${active ? r.border : 'var(--color-black-400)'}`,
+                                bgcolor: active ? r.soft : 'transparent',
+                                color: active ? r.color : 'var(--color-text-secondary)',
+                                transition: 'all .15s ease'
+                              }}
+                            >
+                              {r.label}
+                            </Box>
+                          );
+                        })}
+                      </Stack>
+                    ) : (
+                      <Stack direction="row" alignItems="center" spacing={1}>
+                        <StatusPill
+                          label={`${currentUser?.name || activeRole} (${activeRole})`}
+                          type={currentUser?.statusType || 'info'}
+                        />
+                      </Stack>
+                    )}
                   </Box>
 
                   {/* Nominal + Quick Amount Chips */}
@@ -747,22 +974,60 @@ export default function OverviewPage() {
                     </Stack>
                   </Box>
 
-                  <FormRow cols={2}>
-                    <Field
-                      type="select"
-                      label="Kategori"
-                      value={category}
-                      onChange={(e) => setCategory(e.target.value)}
-                      options={CATEGORIES[formType].map((c) => ({ value: c, label: c }))}
-                    />
-                    <Field
-                      type="select"
-                      label="Dompet"
-                      value={wallet}
-                      onChange={(e) => selectWallet(e.target.value)}
-                      options={WALLETS.map((w) => ({ value: w, label: w }))}
-                    />
-                  </FormRow>
+                  {/* Field Kategori / Sub-Kategori vs Transfer Dompet */}
+                  {formType === 'transfer' ? (
+                    <FormRow cols={2}>
+                      <Field
+                        type="select"
+                        label="Dari Dompet"
+                        value={wallet}
+                        onChange={(e) => selectWallet(e.target.value)}
+                        options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+                      />
+                      <Field
+                        type="select"
+                        label="Ke Dompet"
+                        value={toWallet}
+                        onChange={(e) => setToWallet(e.target.value)}
+                        options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+                      />
+                    </FormRow>
+                  ) : (
+                    <>
+                      <FormRow cols={2}>
+                        <Field
+                          type="select"
+                          label="Kategori"
+                          value={category}
+                          onChange={(e) => {
+                            setCategory(e.target.value);
+                            setSubCategory('');
+                          }}
+                          options={currentFormCategories.map((c) => ({ value: c.name, label: c.name }))}
+                        />
+                        <Field
+                          type="select"
+                          label="Dompet"
+                          value={wallet}
+                          onChange={(e) => selectWallet(e.target.value)}
+                          options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+                        />
+                      </FormRow>
+
+                      {currentFormSubs.length > 0 && (
+                        <Field
+                          type="select"
+                          label="Sub-Kategori (opsional)"
+                          value={subCategory}
+                          onChange={(e) => setSubCategory(e.target.value)}
+                          options={[
+                            { value: '', label: '— Tanpa Sub-Kategori —' },
+                            ...currentFormSubs.map((s) => ({ value: s, label: s }))
+                          ]}
+                        />
+                      )}
+                    </>
+                  )}
 
                   <FormRow cols={2}>
                     <Field
@@ -776,7 +1041,7 @@ export default function OverviewPage() {
                       label="Catatan (opsional)"
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
-                      placeholder="Makan siang, listrik..."
+                      placeholder={formType === 'transfer' ? 'Tarik tunai, top-up...' : 'Makan siang, listrik...'}
                       inputProps={{ maxLength: 140 }}
                     />
                   </FormRow>
@@ -787,13 +1052,77 @@ export default function OverviewPage() {
                     color="secondary"
                     fullWidth
                     disabled={saving}
-                    startIcon={saving ? <CircularProgress size={16} color="inherit" /> : <IconPlus size={16} />}
+                    startIcon={
+                      saving ? (
+                        <CircularProgress size={16} color="inherit" />
+                      ) : formType === 'transfer' ? (
+                        <IconTransfer size={16} />
+                      ) : (
+                        <IconPlus size={16} />
+                      )
+                    }
                   >
-                    {saving ? 'Menyimpan...' : `Simpan ${formType === 'income' ? 'Pemasukan' : 'Pengeluaran'} (${formRole})`}
+                    {saving
+                      ? 'Menyimpan...'
+                      : formType === 'transfer'
+                        ? `Simpan Transfer (${currentUser?.isAdmin ? formRole : activeRole})`
+                        : `Simpan ${formType === 'income' ? 'Pemasukan' : 'Pengeluaran'} (${currentUser?.isAdmin ? formRole : activeRole})`}
                   </Button>
                 </Stack>
               </Box>
             </FormSection>
+
+            {/* Saldo Aktual Dompet */}
+            {activeWalletBalances.length > 0 && (
+              <FormSection
+                title="Saldo Aktual Dompet"
+                subtitle={`Total gabungan semua dompet aktif: ${formatRupiah(metrics.totalWalletBalance)}`}
+                actions={
+                  currentUser?.isAdmin ? (
+                    <Button component={Link} href="/master-data" size="small" variant="outlined" color="secondary">
+                      Kelola
+                    </Button>
+                  ) : undefined
+                }
+              >
+                <Stack spacing={1}>
+                  {activeWalletBalances.map((wb) => (
+                    <Box
+                      key={wb.wallet}
+                      sx={{
+                        px: 1.5,
+                        py: 1.25,
+                        borderRadius: '8px',
+                        border: '1px solid var(--color-black-400)',
+                        bgcolor: 'var(--color-black-200)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 1.5
+                      }}
+                    >
+                      <Stack direction="row" spacing={1} alignItems="center" sx={{ minWidth: 0 }}>
+                        <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: wb.color, flexShrink: 0 }} />
+                        <Typography noWrap sx={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
+                          {wb.wallet}
+                        </Typography>
+                      </Stack>
+                      <Typography
+                        sx={{
+                          fontSize: '0.875rem',
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                          color: wb.balance < 0 ? 'var(--color-status-error-text)' : 'var(--color-text-primary)',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        {formatRupiah(wb.balance)}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Stack>
+              </FormSection>
+            )}
 
             {/* Ringkasan per Anggota */}
             <FormSection title="Ringkasan per Anggota" subtitle={`Berdasarkan periode: ${periodLabel}`}>
@@ -842,13 +1171,17 @@ export default function OverviewPage() {
             </FormSection>
           </Stack>
 
-          {/* KOLOM KANAN: Riwayat Transaksi Scroll Fleksibel Lintas Bulan */}
+          {/* KOLOM KANAN: Riwayat Transaksi Lintas Bulan + Pencarian Server-Side */}
           <FormSection
             title="Riwayat Transaksi"
             subtitle={
-              historyScope === 'all'
-                ? `Scroll lintas bulan • Menampilkan ${filteredTransactions.length} dari ${feedTotal} total transaksi`
-                : `Sesuai periode filter • ${filteredTransactions.length} transaksi`
+              isServerQueryMode
+                ? searchingServer
+                  ? 'Mencari di seluruh database...'
+                  : `Hasil pencarian seluruh histori • ${filteredTransactions.length} dari ${serverTotal} cocok`
+                : historyScope === 'all'
+                  ? `Scroll lintas bulan • Menampilkan ${filteredTransactions.length} dari ${feedTotal} total transaksi`
+                  : `Sesuai periode filter • ${filteredTransactions.length} transaksi`
             }
             actions={
               <Box
@@ -895,50 +1228,111 @@ export default function OverviewPage() {
               </Box>
             }
           >
-            {/* Toolbar Pencarian & Filter */}
-            <Box
-              sx={{
-                display: 'grid',
-                gap: '10px',
-                gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', xl: 'minmax(170px, 1.4fr) repeat(3, minmax(115px, 1fr))' }
-              }}
-            >
-              <Field
-                size="small"
-                placeholder="Cari catatan, kategori, bulan..."
-                value={filterSearch}
-                onChange={(e) => setFilterSearch(e.target.value)}
-                startIcon={<IconSearch size={15} color="var(--color-text-secondary)" />}
-              />
-              <Field
-                type="select"
-                size="small"
-                value={filterRole}
-                onChange={(e) => setFilterRole(e.target.value as 'all' | RoleId)}
-                options={[{ value: 'all', label: 'Semua Role' }, ...ROLES.map((r) => ({ value: r.id, label: r.label }))]}
-              />
-              <Field
-                type="select"
-                size="small"
-                value={filterType}
-                onChange={(e) => setFilterType(e.target.value as 'all' | TxType)}
-                options={[
-                  { value: 'all', label: 'Semua Tipe' },
-                  { value: 'expense', label: 'Pengeluaran' },
-                  { value: 'income', label: 'Pemasukan' }
-                ]}
-              />
-              <Field
-                type="select"
-                size="small"
-                value={filterWallet}
-                onChange={(e) => setFilterWallet(e.target.value)}
-                options={[{ value: 'all', label: 'Semua Dompet' }, ...WALLETS.map((w) => ({ value: w, label: w }))]}
-              />
-            </Box>
+            {/* Toolbar Pencarian & Filter (termasuk Kategori & Sub-Kategori) */}
+            <Stack spacing={1.25}>
+              <Box
+                sx={{
+                  display: 'grid',
+                  gap: '10px',
+                  gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr', xl: 'minmax(170px, 1.4fr) repeat(3, minmax(110px, 1fr))' }
+                }}
+              >
+                <Field
+                  size="small"
+                  placeholder="Cari catatan, kategori, sub, dompet..."
+                  value={filterSearch}
+                  onChange={(e) => setFilterSearch(e.target.value)}
+                  startIcon={<IconSearch size={15} color="var(--color-text-secondary)" />}
+                />
+                <Field
+                  type="select"
+                  size="small"
+                  value={filterRole}
+                  onChange={(e) => setFilterRole(e.target.value)}
+                  options={[{ value: 'all', label: 'Semua Role' }, ...roleOptions.map((r) => ({ value: r.id, label: r.label }))]}
+                />
+                <Field
+                  type="select"
+                  size="small"
+                  value={filterType}
+                  onChange={(e) => {
+                    setFilterType(e.target.value as 'all' | TxType);
+                    setFilterCategory('all');
+                    setFilterSubCategory('all');
+                  }}
+                  options={[
+                    { value: 'all', label: 'Semua Tipe' },
+                    { value: 'expense', label: 'Pengeluaran' },
+                    { value: 'income', label: 'Pemasukan' },
+                    { value: 'transfer', label: 'Transfer' }
+                  ]}
+                />
+                <Field
+                  type="select"
+                  size="small"
+                  value={filterWallet}
+                  onChange={(e) => setFilterWallet(e.target.value)}
+                  options={[
+                    { value: 'all', label: 'Semua Dompet' },
+                    ...activeWallets.map((w) => ({ value: w.name, label: w.name }))
+                  ]}
+                />
+              </Box>
+
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.25} alignItems={{ sm: 'center' }}>
+                <Box sx={{ flex: 1 }}>
+                  <Field
+                    type="select"
+                    size="small"
+                    value={filterCategory}
+                    onChange={(e) => {
+                      setFilterCategory(e.target.value);
+                      setFilterSubCategory('all');
+                    }}
+                    options={[
+                      { value: 'all', label: 'Semua Kategori' },
+                      ...allFilterCategoryNames.map((c) => ({ value: c, label: c }))
+                    ]}
+                  />
+                </Box>
+                {filterSubOptions.length > 0 && (
+                  <Box sx={{ flex: 1 }}>
+                    <Field
+                      type="select"
+                      size="small"
+                      value={filterSubCategory}
+                      onChange={(e) => setFilterSubCategory(e.target.value)}
+                      options={[
+                        { value: 'all', label: 'Semua Sub-Kategori' },
+                        ...filterSubOptions.map((s) => ({ value: s, label: s }))
+                      ]}
+                    />
+                  </Box>
+                )}
+                {hasActiveFilter && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    startIcon={<IconClose size={14} />}
+                    onClick={resetAllFilters}
+                    sx={{ minHeight: 36, whiteSpace: 'nowrap', flexShrink: 0 }}
+                  >
+                    Reset Filter
+                  </Button>
+                )}
+              </Stack>
+            </Stack>
 
             {/* Daftar Transaksi Bergaya Mobile-Banking dengan Sticky Month Header */}
-            {groupedHistory.length === 0 ? (
+            {searchingServer ? (
+              <Box sx={{ py: 6, textAlign: 'center' }}>
+                <CircularProgress size={26} color="secondary" />
+                <Typography sx={{ mt: 1.5, fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
+                  Mencari transaksi di seluruh database...
+                </Typography>
+              </Box>
+            ) : groupedHistory.length === 0 ? (
               <EmptyState
                 headingLevel="h3"
                 illustration={
@@ -964,7 +1358,7 @@ export default function OverviewPage() {
                 ref={feedScrollRef}
                 className="lippo-scroll"
                 sx={{
-                  maxHeight: 680,
+                  maxHeight: 720,
                   overflowY: 'auto',
                   borderRadius: '8px',
                   border: '1px solid var(--color-black-400)',
@@ -1013,8 +1407,11 @@ export default function OverviewPage() {
                     {/* Transaction Rows */}
                     {group.items.map((tx) => {
                       const dp = parseDateParts(tx.date);
-                      const roleMeta = getRoleMeta(tx.role);
+                      const roleMeta = getRoleMeta(tx.role, users);
                       const isIncome = tx.type === 'income';
+                      const isTransfer = tx.type === 'transfer';
+                      const canModify = canUserModifyTransaction(currentUser, tx);
+
                       return (
                         <Box
                           key={tx.id}
@@ -1030,7 +1427,7 @@ export default function OverviewPage() {
                             '&:hover': { bgcolor: 'var(--lippo-table-hover, var(--color-black-200))' }
                           }}
                         >
-                          {/* Stacked Date Column (Mobile-Banking Style) */}
+                          {/* Stacked Date Column */}
                           <Box
                             sx={{
                               width: 46,
@@ -1073,62 +1470,84 @@ export default function OverviewPage() {
                                   maxWidth: '100%'
                                 }}
                               >
-                                {tx.note || tx.category}
+                                {tx.note || (isTransfer ? `${tx.wallet} → ${tx.toWallet}` : tx.category)}
                               </Typography>
                               <StatusPill label={roleMeta.label} type={roleMeta.statusType} size="small" />
+                              {isTransfer && <StatusPill label="Transfer" type="info" size="small" />}
                             </Stack>
-                            <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                              {tx.category} • {tx.wallet}
-                            </Typography>
+                            <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.5}>
+                              {isTransfer ? (
+                                <Stack direction="row" alignItems="center" spacing={0.5}>
+                                  <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                                    {tx.wallet}
+                                  </Typography>
+                                  <IconArrowRight size={12} color="var(--color-status-info-text)" />
+                                  <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-status-info-text)' }}>
+                                    {tx.toWallet}
+                                  </Typography>
+                                </Stack>
+                              ) : (
+                                <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                                  {tx.category}
+                                  {tx.subCategory ? ` › ${tx.subCategory}` : ''} • {tx.wallet}
+                                </Typography>
+                              )}
+                            </Stack>
                           </Box>
 
-                          {/* Nominal & Aksi Edit / Hapus */}
+                          {/* Nominal & Aksi Edit / Hapus (berdasarkan hak akses) */}
                           <Stack alignItems="flex-end" spacing={0.5} sx={{ flexShrink: 0 }}>
                             <Typography
                               sx={{
                                 fontSize: '0.9375rem',
                                 fontWeight: 700,
                                 fontVariantNumeric: 'tabular-nums',
-                                color: isIncome ? 'var(--color-status-success-text)' : 'var(--color-status-error-text)',
+                                color: isTransfer
+                                  ? 'var(--color-status-info-text)'
+                                  : isIncome
+                                    ? 'var(--color-status-success-text)'
+                                    : 'var(--color-status-error-text)',
                                 whiteSpace: 'nowrap'
                               }}
                             >
-                              {isIncome ? '+' : '-'} {formatRupiah(tx.amount)}
+                              {isTransfer ? '⇄' : isIncome ? '+' : '-'} {formatRupiah(tx.amount)}
                             </Typography>
-                            <Stack direction="row" spacing={0.5}>
-                              <Tooltip title="Edit transaksi">
-                                <IconButton
-                                  size="small"
-                                  aria-label={`Edit ${tx.note || tx.category}`}
-                                  onClick={() => setEditingTx(tx)}
-                                  sx={{
-                                    width: 28,
-                                    height: 28,
-                                    borderRadius: '6px',
-                                    color: 'var(--color-text-secondary)',
-                                    '&:hover': { bgcolor: 'var(--color-mahogany-200)', color: 'var(--color-mahogany-700)' }
-                                  }}
-                                >
-                                  <IconPencil size={15} />
-                                </IconButton>
-                              </Tooltip>
-                              <Tooltip title="Hapus transaksi">
-                                <IconButton
-                                  size="small"
-                                  aria-label={`Hapus ${tx.note || tx.category}`}
-                                  onClick={() => setDeletingTx(tx)}
-                                  sx={{
-                                    width: 28,
-                                    height: 28,
-                                    borderRadius: '6px',
-                                    color: 'var(--color-accent-coral-solid)',
-                                    '&:hover': { bgcolor: 'var(--color-accent-coral-background-fill)' }
-                                  }}
-                                >
-                                  <IconTrash size={15} />
-                                </IconButton>
-                              </Tooltip>
-                            </Stack>
+                            {canModify && (
+                              <Stack direction="row" spacing={0.5}>
+                                <Tooltip title="Edit transaksi">
+                                  <IconButton
+                                    size="small"
+                                    aria-label={`Edit ${tx.note || tx.category}`}
+                                    onClick={() => setEditingTx(tx)}
+                                    sx={{
+                                      width: 28,
+                                      height: 28,
+                                      borderRadius: '6px',
+                                      color: 'var(--color-text-secondary)',
+                                      '&:hover': { bgcolor: 'var(--color-mahogany-200)', color: 'var(--color-mahogany-700)' }
+                                    }}
+                                  >
+                                    <IconPencil size={15} />
+                                  </IconButton>
+                                </Tooltip>
+                                <Tooltip title="Hapus transaksi">
+                                  <IconButton
+                                    size="small"
+                                    aria-label={`Hapus ${tx.note || tx.category}`}
+                                    onClick={() => setDeletingTx(tx)}
+                                    sx={{
+                                      width: 28,
+                                      height: 28,
+                                      borderRadius: '6px',
+                                      color: 'var(--color-accent-coral-solid)',
+                                      '&:hover': { bgcolor: 'var(--color-accent-coral-background-fill)' }
+                                    }}
+                                  >
+                                    <IconTrash size={15} />
+                                  </IconButton>
+                                </Tooltip>
+                              </Stack>
+                            )}
                           </Stack>
                         </Box>
                       );
@@ -1137,10 +1556,10 @@ export default function OverviewPage() {
                 ))}
 
                 {/* Infinite scroll sentinel & Load More */}
-                {historyScope === 'all' && feedHasMore && (
+                {historyScope === 'all' && activeHasMore && (
                   <Box ref={loadMoreRef} sx={{ p: 2, textAlign: 'center' }}>
-                    <Button size="small" variant="outlined" color="secondary" onClick={loadMoreFeed} disabled={loadingMore}>
-                      {loadingMore ? 'Memuat transaksi lainnya...' : 'Muat Transaksi Lebih Lama'}
+                    <Button size="small" variant="outlined" color="secondary" onClick={triggerLoadMore} disabled={activeLoadingMore}>
+                      {activeLoadingMore ? 'Memuat transaksi lainnya...' : 'Muat Transaksi Lebih Lama'}
                     </Button>
                   </Box>
                 )}
@@ -1150,7 +1569,7 @@ export default function OverviewPage() {
         </Box>
       </FormStack>
 
-      {/* Modals Baku LippoLand Design System */}
+      {/* Modals Baku */}
       <EditTransactionModal
         transaction={editingTx}
         onSave={handleSaveEdit}
@@ -1161,7 +1580,7 @@ export default function OverviewPage() {
         open={showBudgetModal}
         month={month}
         currentLimit={budgetLimit}
-        currentExpense={metrics.expense}
+        currentExpense={metrics.monthExpense}
         onSave={saveBudgetLimit}
         onClose={() => setShowBudgetModal(false)}
       />
@@ -1174,7 +1593,7 @@ export default function OverviewPage() {
         title="Hapus Transaksi?"
         description={
           deletingTx
-            ? `Transaksi "${deletingTx.category}${deletingTx.note ? ` — ${deletingTx.note}` : ''}" sebesar ${formatRupiah(deletingTx.amount)} (${deletingTx.role}, ${formatDateDisplay(deletingTx.date)}) akan dihapus permanen dari database.`
+            ? `Transaksi "${deletingTx.category}${deletingTx.subCategory ? ` › ${deletingTx.subCategory}` : ''}${deletingTx.note ? ` — ${deletingTx.note}` : ''}" sebesar ${formatRupiah(deletingTx.amount)} (${deletingTx.role}, ${formatDateDisplay(deletingTx.date)}) akan dihapus permanen dari database.`
             : ''
         }
         cancelLabel="Batal"

@@ -1,35 +1,40 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { dispatch } from 'store';
 import { openSnackbar } from 'store/slices/snackbar';
 import {
+  AuthUser,
+  CATEGORIES,
+  CategoryItem,
+  CategoryType,
   PeriodPreset,
   ROLES,
   RangeMode,
   RecurringItem,
-  RoleId,
   RoleMeta,
   SavingsGoal,
   Transaction,
   TrendPoint,
   WALLETS,
+  WalletBalance,
+  WalletItem,
   countDaysInclusive,
   formatDateDisplay,
   getCurrentCycleMonth,
   getCycleDateRange,
   getMonthDateRange,
   getMonthFullLabel,
+  getRoleMeta,
   getTodayDate,
   getTodayMonth,
   normalizeCycleStartDay,
-  normalizeRole,
   normalizeWallet,
   shiftDateDays
 } from 'lib/constants';
 import SettingsModal from 'components/paradisa/SettingsModal';
 
-const ROLE_STORAGE_KEY = 'paradisa_active_role_v2';
 const WALLET_STORAGE_KEY = 'paradisa_active_wallet_v2';
 
 export interface RoleSummaryItem extends RoleMeta {
@@ -41,7 +46,10 @@ export interface RoleSummaryItem extends RoleMeta {
 export interface TrackerMetrics {
   income: number;
   expense: number;
+  transfer: number;
   balance: number;
+  monthExpense: number;
+  monthIncome: number;
   roleSummary: RoleSummaryItem[];
   avgDailyExpense: number;
   projectedExpense: number;
@@ -51,6 +59,7 @@ export interface TrackerMetrics {
   remainingDays: number;
   overBudgetCats: string[];
   pendingRecurringCount: number;
+  totalWalletBalance: number;
 }
 
 export interface FetchDashboardOptions {
@@ -61,6 +70,17 @@ export interface FetchDashboardOptions {
 }
 
 export interface TrackerContextValue {
+  currentUser: AuthUser | null;
+  authChecked: boolean;
+  users: AuthUser[];
+  categories: CategoryItem[];
+  wallets: WalletItem[];
+  walletBalances: WalletBalance[];
+  activeExpenseCategories: CategoryItem[];
+  activeIncomeCategories: CategoryItem[];
+  activeWallets: WalletItem[];
+  roleOptions: RoleMeta[];
+  getSubCategoriesFor: (type: CategoryType, categoryName: string) => string[];
   month: string;
   cycleStartDay: number;
   cycleRange: { startDate: string; endDate: string };
@@ -69,7 +89,7 @@ export interface TrackerContextValue {
   rangeStart: string;
   rangeEnd: string;
   periodLabel: string;
-  activeRole: RoleId;
+  activeRole: string;
   wallet: string;
   transactions: Transaction[];
   monthTransactions: Transaction[];
@@ -89,9 +109,10 @@ export interface TrackerContextValue {
   metrics: TrackerMetrics;
   showSettingsModal: boolean;
   setShowSettingsModal: (open: boolean) => void;
+  loginWithPin: (pin: string) => Promise<AuthUser>;
+  logout: () => Promise<void>;
   fetchDashboard: (opts?: FetchDashboardOptions, silent?: boolean) => Promise<void>;
   loadMoreFeed: () => Promise<void>;
-  selectActiveRole: (role: RoleId) => void;
   selectWallet: (wallet: string) => void;
   changeMonth: (nextMonth: string) => void;
   selectPeriodPreset: (preset: PeriodPreset) => void;
@@ -106,6 +127,17 @@ export interface TrackerContextValue {
 const TrackerContext = createContext<TrackerContextValue | null>(null);
 
 export function TrackerProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const isLoginPage = pathname === '/login';
+
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [authChecked, setAuthChecked] = useState<boolean>(false);
+  const [users, setUsers] = useState<AuthUser[]>([]);
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [wallets, setWallets] = useState<WalletItem[]>([]);
+  const [walletBalances, setWalletBalances] = useState<WalletBalance[]>([]);
+
   const [month, setMonth] = useState<string>(() => getTodayMonth());
   const [cycleStartDay, setCycleStartDay] = useState<number>(1);
   const [rangeMode, setRangeMode] = useState<RangeMode>('month');
@@ -113,6 +145,9 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const [rangeStart, setRangeStart] = useState<string>(() => getMonthDateRange(getTodayMonth()).startDate);
   const [rangeEnd, setRangeEnd] = useState<string>(() => getMonthDateRange(getTodayMonth()).endDate);
   const hasUserPickedMonthRef = useRef(false);
+  const skipNextAutoFetchRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const reqSeqRef = useRef(0);
 
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [monthTransactions, setMonthTransactions] = useState<Transaction[]>([]);
@@ -131,9 +166,10 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const [dbError, setDbError] = useState<string>('');
   const [exporting, setExporting] = useState<boolean>(false);
 
-  const [activeRole, setActiveRole] = useState<RoleId>('Suami');
   const [wallet, setWallet] = useState<string>(WALLETS[0]);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
+
+  const activeRole = currentUser?.role || 'Suami';
 
   const notify = useCallback(
     (message: string, severity: 'success' | 'error' | 'info' | 'warning' = 'success', title?: string) => {
@@ -154,8 +190,6 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     try {
-      const savedRole = localStorage.getItem(ROLE_STORAGE_KEY);
-      if (savedRole) setActiveRole(normalizeRole(savedRole, 'Suami'));
       const savedWallet = localStorage.getItem(WALLET_STORAGE_KEY);
       if (savedWallet) setWallet(normalizeWallet(savedWallet));
     } catch {
@@ -179,20 +213,72 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         params.set('endDate', targetEnd);
       }
 
+      if (abortRef.current) {
+        abortRef.current.abort();
+      }
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const seq = ++reqSeqRef.current;
+
       if (!silent) setLoading(true);
       try {
-        const res = await fetch(`/api/dashboard?${params.toString()}`, { cache: 'no-store' });
+        const res = await fetch(`/api/dashboard?${params.toString()}`, {
+          cache: 'no-store',
+          signal: controller.signal
+        });
+
+        if (res.status === 401) {
+          if (seq !== reqSeqRef.current) return;
+          setCurrentUser(null);
+          setAuthChecked(true);
+          setLoading(false);
+          if (pathname !== '/login') {
+            router.replace('/login');
+          }
+          return;
+        }
+
         const data = await res.json();
+        if (seq !== reqSeqRef.current) return;
         if (!res.ok) throw new Error(data.error || 'Gagal memuat data.');
+
+        if (data.currentUser) {
+          setCurrentUser(data.currentUser);
+        }
+        setAuthChecked(true);
+        setUsers(Array.isArray(data.users) ? data.users : []);
+        setCategories(Array.isArray(data.categories) ? data.categories : []);
+        setWallets(Array.isArray(data.wallets) ? data.wallets : []);
+        setWalletBalances(Array.isArray(data.walletBalances) ? data.walletBalances : []);
 
         const serverCycleDay = normalizeCycleStartDay(data.cycleStartDay);
         setCycleStartDay(serverCycleDay);
+
+        let stateSynced = false;
         if (data.month && data.month !== month && !hasUserPickedMonthRef.current) {
+          stateSynced = true;
           setMonth(data.month);
         }
-        if (targetMode === 'month' && data.cycleRange) {
+        if (
+          targetMode === 'month' &&
+          data.cycleRange &&
+          (data.cycleRange.startDate !== rangeStart || data.cycleRange.endDate !== rangeEnd)
+        ) {
+          stateSynced = true;
           setRangeStart(data.cycleRange.startDate);
           setRangeEnd(data.cycleRange.endDate);
+        }
+        if (stateSynced) {
+          skipNextAutoFetchRef.current = true;
+        }
+
+        const activeWalletsList: WalletItem[] = Array.isArray(data.wallets)
+          ? data.wallets.filter((w: WalletItem) => w.active !== false)
+          : [];
+        if (activeWalletsList.length > 0) {
+          setWallet((prev) =>
+            activeWalletsList.some((w) => w.name === prev) ? prev : activeWalletsList[0].name
+          );
         }
 
         setTransactions(Array.isArray(data.transactions) ? data.transactions : []);
@@ -214,19 +300,33 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         setGoals(Array.isArray(data.goals) ? data.goals : []);
         setDbError('');
       } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+        if (seq !== reqSeqRef.current) return;
+        setAuthChecked(true);
         setDbError(err?.message || 'Gagal terhubung ke MongoDB.');
       } finally {
-        if (!silent) setLoading(false);
+        if (seq === reqSeqRef.current && !silent) {
+          setLoading(false);
+        }
       }
     },
-    [month, rangeMode, rangeStart, rangeEnd]
+    [month, rangeMode, rangeStart, rangeEnd, pathname, router]
   );
 
   useEffect(() => {
+    if (isLoginPage) {
+      setLoading(false);
+      return;
+    }
+    if (skipNextAutoFetchRef.current) {
+      skipNextAutoFetchRef.current = false;
+      return;
+    }
     fetchDashboard();
-  }, [fetchDashboard]);
+  }, [fetchDashboard, isLoginPage]);
 
   useEffect(() => {
+    if (isLoginPage) return;
     function handleVisibility() {
       if (document.visibilityState === 'visible') {
         fetchDashboard({}, true);
@@ -234,16 +334,37 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     }
     document.addEventListener('visibilitychange', handleVisibility);
     return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, [fetchDashboard]);
+  }, [fetchDashboard, isLoginPage]);
 
-  const selectActiveRole = useCallback((nextRole: RoleId) => {
-    setActiveRole(nextRole);
+  const loginWithPin = useCallback(async (pin: string): Promise<AuthUser> => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'PIN salah.');
+    }
+    setCurrentUser(data.user);
+    setAuthChecked(true);
+    return data.user as AuthUser;
+  }, []);
+
+  const logout = useCallback(async () => {
     try {
-      localStorage.setItem(ROLE_STORAGE_KEY, nextRole);
+      await fetch('/api/auth/logout', { method: 'POST' });
     } catch {
       // ignore
     }
-  }, []);
+    setCurrentUser(null);
+    setAuthChecked(true);
+    setTransactions([]);
+    setMonthTransactions([]);
+    setFeedTransactions([]);
+    notify('Anda telah keluar dari akun.', 'info', 'Keluar');
+    router.replace('/login');
+  }, [notify, router]);
 
   const selectWallet = useCallback((nextWallet: string) => {
     setWallet(nextWallet);
@@ -326,7 +447,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cycleStartDay: cleanDay, updatedBy: activeRole })
+        body: JSON.stringify({ cycleStartDay: cleanDay, updatedBy: currentUser?.name || activeRole })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan pengaturan awal bulan.');
@@ -334,6 +455,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       const nextActiveMonth = getCurrentCycleMonth(cleanDay);
       const nextRange = getCycleDateRange(nextActiveMonth, cleanDay);
       hasUserPickedMonthRef.current = true;
+      skipNextAutoFetchRef.current = true;
       setCycleStartDay(cleanDay);
       setMonth(nextActiveMonth);
       setRangeMode('month');
@@ -350,7 +472,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         'Pengaturan Disimpan'
       );
     },
-    [activeRole, fetchDashboard, notify]
+    [activeRole, currentUser?.name, fetchDashboard, notify]
   );
 
   const saveBudgetLimit = useCallback(
@@ -358,14 +480,14 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/budget', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ month, limit, updatedBy: activeRole })
+        body: JSON.stringify({ month, limit, updatedBy: currentUser?.name || activeRole })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Gagal menyimpan target budget.');
       setBudgetLimit(limit);
       notify(limit > 0 ? 'Target pengeluaran bulanan berhasil disimpan.' : 'Target pengeluaran bulanan dihapus.', 'success');
     },
-    [month, activeRole, notify]
+    [month, activeRole, currentUser?.name, notify]
   );
 
   const loadMoreFeed = useCallback(async () => {
@@ -437,6 +559,76 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [exporting, transactions.length, goals.length, month, rangeMode, rangeStart, rangeEnd, notify]);
 
+  const activeExpenseCategories = useMemo(() => {
+    const list = categories.filter((c) => c.type === 'expense' && c.active !== false);
+    if (list.length > 0) return list;
+    return CATEGORIES.expense.map((name, idx) => ({
+      id: `fallback-exp-${idx}`,
+      type: 'expense' as const,
+      name,
+      color: '#602626',
+      subCategories: [],
+      sortOrder: idx + 1,
+      active: true
+    }));
+  }, [categories]);
+
+  const activeIncomeCategories = useMemo(() => {
+    const list = categories.filter((c) => c.type === 'income' && c.active !== false);
+    if (list.length > 0) return list;
+    return CATEGORIES.income.map((name, idx) => ({
+      id: `fallback-inc-${idx}`,
+      type: 'income' as const,
+      name,
+      color: '#2E7D5B',
+      subCategories: [],
+      sortOrder: idx + 1,
+      active: true
+    }));
+  }, [categories]);
+
+  const activeWallets = useMemo(() => {
+    const list = wallets.filter((w) => w.active !== false);
+    if (list.length > 0) return list;
+    return WALLETS.map((name, idx) => ({
+      id: `fallback-w-${idx}`,
+      name,
+      type: 'other' as const,
+      initialBalance: 0,
+      color: '#2370AA',
+      sortOrder: idx + 1,
+      active: true
+    }));
+  }, [wallets]);
+
+  const getSubCategoriesFor = useCallback(
+    (type: CategoryType, categoryName: string): string[] => {
+      const found = categories.find(
+        (c) => c.type === type && c.name.toLowerCase() === String(categoryName || '').toLowerCase()
+      );
+      return found?.subCategories || [];
+    },
+    [categories]
+  );
+
+  const roleOptions = useMemo(() => {
+    const map = new Map<string, RoleMeta>();
+    ROLES.forEach((r) => map.set(r.id.toLowerCase(), r));
+    users.forEach((u) => {
+      const key = u.role.toLowerCase();
+      if (!map.has(key) || u.active) {
+        map.set(key, getRoleMeta(u.role, users));
+      }
+    });
+    transactions.forEach((tx) => {
+      const key = tx.role.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, getRoleMeta(tx.role, users));
+      }
+    });
+    return Array.from(map.values());
+  }, [users, transactions]);
+
   const cycleRange = useMemo(() => getCycleDateRange(month, cycleStartDay), [month, cycleStartDay]);
 
   const periodLabel = useMemo(() => {
@@ -453,28 +645,42 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const metrics: TrackerMetrics = useMemo(() => {
     let income = 0;
     let expense = 0;
+    let transfer = 0;
+    let monthExpense = 0;
+    let monthIncome = 0;
     const byCatMonth: Record<string, number> = {};
-    const byRole: Record<RoleId, RoleSummaryItem> = {
-      Suami: { ...ROLES[0], income: 0, expense: 0, count: 0 },
-      Istri: { ...ROLES[1], income: 0, expense: 0, count: 0 },
-      Anak: { ...ROLES[2], income: 0, expense: 0, count: 0 }
-    };
+    const byRole = new Map<string, RoleSummaryItem>();
+
+    // Inisialisasi role utama (dari user aktif & default)
+    roleOptions.forEach((r) => {
+      byRole.set(r.id.toLowerCase(), { ...r, income: 0, expense: 0, count: 0 });
+    });
 
     transactions.forEach((tx) => {
-      const rKey: RoleId = byRole[tx.role] ? tx.role : 'Suami';
-      byRole[rKey].count += 1;
+      const key = tx.role.toLowerCase();
+      if (!byRole.has(key)) {
+        byRole.set(key, { ...getRoleMeta(tx.role, users), income: 0, expense: 0, count: 0 });
+      }
+      const entry = byRole.get(key)!;
+      entry.count += 1;
+
       if (tx.type === 'income') {
         income += tx.amount;
-        byRole[rKey].income += tx.amount;
+        entry.income += tx.amount;
+      } else if (tx.type === 'transfer') {
+        transfer += tx.amount;
       } else {
         expense += tx.amount;
-        byRole[rKey].expense += tx.amount;
+        entry.expense += tx.amount;
       }
     });
 
     monthTransactions.forEach((tx) => {
       if (tx.type === 'expense') {
+        monthExpense += tx.amount;
         byCatMonth[tx.category] = (byCatMonth[tx.category] || 0) + tx.amount;
+      } else if (tx.type === 'income') {
+        monthIncome += tx.amount;
       }
     });
 
@@ -513,11 +719,26 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     const loggedRecSet = new Set(monthTransactions.map((t) => t.recurringId).filter(Boolean));
     const pendingRecurringCount = recurring.filter((r) => !loggedRecSet.has(r.id)).length;
 
+    const totalWalletBalance = walletBalances
+      .filter((wb) => wb.active)
+      .reduce((acc, wb) => acc + wb.balance, 0);
+
+    // Tampilkan role yang punya transaksi atau merupakan role default / user aktif
+    const roleSummary = Array.from(byRole.values()).filter(
+      (r) =>
+        r.count > 0 ||
+        ROLES.some((d) => d.id.toLowerCase() === r.id.toLowerCase()) ||
+        users.some((u) => u.active && u.role.toLowerCase() === r.id.toLowerCase())
+    );
+
     return {
       income,
       expense,
+      transfer,
       balance: income - expense,
-      roleSummary: Object.values(byRole),
+      monthExpense,
+      monthIncome,
+      roleSummary,
       avgDailyExpense,
       projectedExpense,
       elapsedDays,
@@ -525,11 +746,35 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       isCurrentMonth,
       remainingDays,
       overBudgetCats,
-      pendingRecurringCount
+      pendingRecurringCount,
+      totalWalletBalance
     };
-  }, [transactions, monthTransactions, rangeMode, rangeStart, rangeEnd, cycleRange, categoryLimits, recurring]);
+  }, [
+    transactions,
+    monthTransactions,
+    rangeMode,
+    rangeStart,
+    rangeEnd,
+    cycleRange,
+    categoryLimits,
+    recurring,
+    roleOptions,
+    users,
+    walletBalances
+  ]);
 
   const value: TrackerContextValue = {
+    currentUser,
+    authChecked,
+    users,
+    categories,
+    wallets,
+    walletBalances,
+    activeExpenseCategories,
+    activeIncomeCategories,
+    activeWallets,
+    roleOptions,
+    getSubCategoriesFor,
     month,
     cycleStartDay,
     cycleRange,
@@ -558,9 +803,10 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     metrics,
     showSettingsModal,
     setShowSettingsModal,
+    loginWithPin,
+    logout,
     fetchDashboard,
     loadMoreFeed,
-    selectActiveRole,
     selectWallet,
     changeMonth,
     selectPeriodPreset,
@@ -575,12 +821,14 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   return (
     <TrackerContext.Provider value={value}>
       {children}
-      <SettingsModal
-        open={showSettingsModal}
-        cycleStartDay={cycleStartDay}
-        onSave={saveCycleStartDay}
-        onClose={() => setShowSettingsModal(false)}
-      />
+      {currentUser && (
+        <SettingsModal
+          open={showSettingsModal}
+          cycleStartDay={cycleStartDay}
+          onSave={saveCycleStartDay}
+          onClose={() => setShowSettingsModal(false)}
+        />
+      )}
     </TrackerContext.Provider>
   );
 }

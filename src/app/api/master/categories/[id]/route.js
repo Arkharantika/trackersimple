@@ -1,0 +1,179 @@
+import { NextResponse } from 'next/server';
+import { ObjectId } from 'mongodb';
+import { requireAdmin } from '@/lib/auth';
+import { CAT_COLORS } from '@/lib/constants';
+import { cleanSubCategories, serializeCategory } from '@/lib/serializers';
+
+export const dynamic = 'force-dynamic';
+
+export async function PATCH(request, { params }) {
+  try {
+    const { db, errorResponse } = await requireAdmin();
+    if (errorResponse) return errorResponse;
+
+    const { id } = await params;
+    if (!ObjectId.isValid(id)) {
+      return NextResponse.json({ error: 'ID kategori tidak valid.' }, { status: 400 });
+    }
+
+    const target = await db.collection('categories').findOne({ _id: new ObjectId(id) });
+    if (!target) {
+      return NextResponse.json({ error: 'Kategori tidak ditemukan.' }, { status: 404 });
+    }
+
+    const body = await request.json();
+    const name = body.name !== undefined ? String(body.name || '').trim().slice(0, 60) : target.name;
+    const color =
+      body.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(body.color || '').trim())
+        ? String(body.color).trim()
+        : target.color || CAT_COLORS[0];
+    const subCategories =
+      body.subCategories !== undefined
+        ? cleanSubCategories(body.subCategories)
+        : Array.isArray(target.subCategories)
+          ? target.subCategories
+          : [];
+    const active = body.active !== undefined ? Boolean(body.active) : target.active !== false;
+
+    if (!name) {
+      return NextResponse.json({ error: 'Nama kategori wajib diisi.' }, { status: 400 });
+    }
+
+    if (name.toLowerCase() !== String(target.name || '').toLowerCase()) {
+      const dup = await db.collection('categories').findOne({
+        _id: { $ne: target._id },
+        type: target.type,
+        name: { $regex: `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' }
+      });
+      if (dup) {
+        return NextResponse.json(
+          { error: `Kategori "${name}" sudah digunakan.` },
+          { status: 409 }
+        );
+      }
+    }
+
+    const now = new Date().toISOString();
+    await db.collection('categories').updateOne(
+      { _id: target._id },
+      {
+        $set: {
+          name,
+          color,
+          subCategories,
+          active,
+          updatedAt: now
+        }
+      }
+    );
+
+    // Jika nama kategori berubah, ikut perbarui referensi di transaksi, rutin, dan budget agar laporan tetap konsisten
+    if (name !== target.name) {
+      await Promise.all([
+        db.collection('transactions').updateMany(
+          { type: target.type, category: target.name },
+          { $set: { category: name } }
+        ),
+        db.collection('recurring').updateMany(
+          { type: target.type, category: target.name },
+          { $set: { category: name } }
+        )
+      ]);
+      if (target.type === 'expense') {
+        const budgets = await db
+          .collection('budgets')
+          .find({ [`categoryLimits.${target.name}`]: { $exists: true } })
+          .toArray();
+        for (const b of budgets) {
+          const limits = { ...(b.categoryLimits || {}) };
+          if (limits[target.name] !== undefined) {
+            limits[name] = limits[target.name];
+            delete limits[target.name];
+            await db.collection('budgets').updateOne(
+              { _id: b._id },
+              { $set: { categoryLimits: limits, updatedAt: now } }
+            );
+          }
+        }
+      }
+    }
+
+    // Jika ada rename sub-kategori spesifik (dikirim via renamedSub: { from, to }), ikut sinkronkan
+    if (body.renamedSub && body.renamedSub.from && body.renamedSub.to && body.renamedSub.from !== body.renamedSub.to) {
+      const fromSub = String(body.renamedSub.from).trim();
+      const toSub = String(body.renamedSub.to).trim().slice(0, 60);
+      if (fromSub && toSub) {
+        await Promise.all([
+          db.collection('transactions').updateMany(
+            { type: target.type, category: name, subCategory: fromSub },
+            { $set: { subCategory: toSub } }
+          ),
+          db.collection('recurring').updateMany(
+            { type: target.type, category: name, subCategory: fromSub },
+            { $set: { subCategory: toSub } }
+          )
+        ]);
+      }
+    }
+
+    const updated = await db.collection('categories').findOne({ _id: target._id });
+    return NextResponse.json({ ok: true, category: serializeCategory(updated) });
+  } catch (err) {
+    if (err?.code === 11000) {
+      return NextResponse.json({ error: 'Nama kategori sudah digunakan.' }, { status: 409 });
+    }
+    return NextResponse.json(
+      { error: err.message || 'Gagal memperbarui kategori.' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(_request, { params }) {
+  try {
+    const { db, errorResponse } = await requireAdmin();
+    if (errorResponse) return errorResponse;
+
+    const { id } = await params;
+    if (!ObjectId.isValid(id)) {
+      return NextResponse.json({ error: 'ID kategori tidak valid.' }, { status: 400 });
+    }
+
+    const target = await db.collection('categories').findOne({ _id: new ObjectId(id) });
+    if (!target) {
+      return NextResponse.json({ error: 'Kategori tidak ditemukan.' }, { status: 404 });
+    }
+
+    const usedCount = await db.collection('transactions').countDocuments({
+      type: target.type,
+      category: target.name
+    });
+
+    if (usedCount > 0) {
+      // Soft-delete / arsipkan agar histori lama tidak rusak
+      await db.collection('categories').updateOne(
+        { _id: target._id },
+        { $set: { active: false, updatedAt: new Date().toISOString() } }
+      );
+      return NextResponse.json({
+        ok: true,
+        id,
+        archived: true,
+        message: `Kategori "${target.name}" diarsipkan karena sudah dipakai pada ${usedCount} transaksi.`
+      });
+    }
+
+    await db.collection('categories').deleteOne({ _id: target._id });
+    return NextResponse.json({
+      ok: true,
+      id,
+      archived: false,
+      message: `Kategori "${target.name}" berhasil dihapus.`
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err.message || 'Gagal menghapus kategori.' },
+      { status: 500 }
+    );
+  }
+}

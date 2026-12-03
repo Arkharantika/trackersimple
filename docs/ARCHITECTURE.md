@@ -23,7 +23,10 @@ Next.js App Router Route Handlers (src/app/api/**/route.js, dynamic = 'force-dyn
   │
   ▼ getDb() (src/lib/mongodb.js — cached globalThis._mongoClientPromise)
 MongoDB Atlas (Cluster0 — database default: paradisa_tracker)
-  ├── transactions
+  ├── users          (akun PIN 6 digit, role, isAdmin, statusType, active)
+  ├── categories     (master kategori pengeluaran/pemasukan + subCategories)
+  ├── wallets        (master dompet/rekening + initialBalance)
+  ├── transactions   (expense, income, transfer + subCategory, toWallet, userId)
   ├── budgets
   ├── settings
   ├── recurring
@@ -136,23 +139,26 @@ Semua route memakai `export const dynamic = 'force-dynamic';` agar tidak pernah 
 
 | Endpoint | Method | Parameter / Body | Fungsi & Response Utama |
 |---|---|---|---|
-| `/api/dashboard` | `GET` | Query: `month` (opsional `YYYY-MM`), `rangeMode` (`month` \| `custom` \| `all`), `startDate`, `endDate` | Endpoint agregasi utama. Mengembalikan `month`, `cycleStartDay`, `cycleRange`, `rangeMode`, `startDate`, `endDate`, `transactions` (sesuai filter periode), `monthTransactions` (khusus siklus bulan terpilih untuk budget & cek rutin), `feedTransactions` (80 terbaru lintas bulan), `feedTotal`, `feedHasMore`, `budgetLimit`, `categoryLimits`, `prevMonthSummary` (komparasi periode sebelumnya), `trend` (6 siklus terakhir), `recurring`, dan `goals`. |
-| `/api/transactions` | `GET` | Query: `scope=all&skip=0&limit=80` **atau** `month=YYYY-MM` | Jika `scope=all`: pagination lintas bulan (`transactions`, `total`, `hasMore`) untuk infinite scroll. Jika tidak: daftar transaksi bulan kalender + `budgetLimit`. |
-| `/api/transactions` | `POST` | JSON: `{ type, amount, category, date, note?, role, wallet, createdBy?, recurringId? }` | Validasi `amount > 0` & `date` `YYYY-MM-DD`, simpan ke `transactions`, return `201` + dokumen baru ber-`id`. |
-| `/api/transactions/[id]` | `PATCH` | JSON: `{ type, amount, category, date, note?, role, wallet, createdBy? }` | Update transaksi berdasarkan `ObjectId(id)`, otomatis perbarui `month = date.slice(0, 7)` & `updatedAt`. |
-| `/api/transactions/[id]` | `DELETE` | Path param `id` | Hapus permanen 1 transaksi berdasarkan `ObjectId(id)`. |
-| `/api/budget` | `GET` | Query: `month=YYYY-MM` | Ambil `{ month, limit, categoryLimits }` untuk bulan tersebut. |
-| `/api/budget` | `PUT` | JSON: `{ month, limit?, categoryLimits?, updatedBy? }` | Upsert target bulanan (`limit`) dan/atau amplop kategori (`categoryLimits`). Field yang tidak dikirim tidak menimpa field lainnya. |
-| `/api/settings` | `GET` | — | Ambil `{ cycleStartDay }` (default `1`). |
-| `/api/settings` | `PUT` | JSON: `{ cycleStartDay, updatedBy? }` | Simpan `cycleStartDay` (dinormalisasi ke `1..31`) ke `settings` (`key: 'app_settings'`). |
-| `/api/recurring` | `GET` | — | Ambil `{ recurring: RecurringItem[] }` terurut berdasarkan `dayOfMonth`. |
-| `/api/recurring` | `POST` | JSON: `{ title, type, amount, category, wallet, role, dayOfMonth }` | Tambah template transaksi rutin baru (`201`). |
-| `/api/recurring/[id]` | `PATCH` / `DELETE` | Path param `id` | Edit atau hapus template rutin. Menghapus template **tidak** menghapus transaksi yang sudah pernah tercatat. |
-| `/api/goals` | `GET` | — | Ambil `{ goals: SavingsGoal[] }` terbaru dulu. |
-| `/api/goals` | `POST` | JSON: `{ title, targetAmount, currentAmount?, deadline?, ownerRole, note? }` | Buat target tabungan baru (`201`). |
-| `/api/goals/[id]` | `PATCH` | JSON: `{ addAmount }` **atau** `{ title, targetAmount, currentAmount, deadline?, ownerRole, note? }` | Jika ada `addAmount`, lakukan atomic `$inc: { currentAmount: addAmount }` (dipakai modal `+ Nabung`). Jika tidak, update penuh metadata target. |
-| `/api/goals/[id]` | `DELETE` | Path param `id` | Hapus target tabungan. |
-| `/api/export` | `GET` | Query: `month`, `rangeMode`, `startDate?`, `endDate?` | Runtime `nodejs`. Membuat file `.xlsx` 4 sheet (`Transaksi`, `Ringkasan`, `Budget Kategori`, `Target Tabungan`) dengan header Mahogany (`#602626`) dan format Rupiah native Excel. |
+| `/api/auth/login` | `POST` | JSON: `{ pin }` (6 digit) | Verifikasi PIN 6 digit (rate-limited), set `HttpOnly` signed cookie `paradisa_session` (90 hari), return `{ ok, user }`. |
+| `/api/auth/logout` | `POST` | — | Menghapus cookie `paradisa_session`. |
+| `/api/auth/me` | `GET` | — | Memverifikasi cookie sesi & mengembalikan `{ authenticated, user }`. |
+| `/api/users` | `GET` / `POST` | Admin only | Daftar semua user (`GET`) dan tambah user baru dengan PIN 6 digit unik (`POST`). |
+| `/api/users/[id]` | `PATCH` / `DELETE` | Admin only | Edit nama/role/akses/badge/aktif/reset PIN (`PATCH`) atau hapus user (`DELETE`). |
+| `/api/master/categories` | `GET` / `POST` | `GET` auth, `POST` Admin | Ambil daftar kategori & sub-kategori (`GET`) atau tambah baru (`POST`). |
+| `/api/master/categories/[id]` | `PATCH` / `DELETE` | Admin only | Edit kategori + sub-kategori (sinkron otomatis ke transaksi lama) atau hapus/arsipkan (`DELETE`). |
+| `/api/master/wallets` | `GET` / `POST` | `GET` auth, `POST` Admin | Ambil master dompet (`GET`) atau tambah dompet baru beserta `initialBalance` (`POST`). |
+| `/api/master/wallets/[id]` | `PATCH` / `DELETE` | Admin only | Edit dompet (sinkron nama ke transaksi lama) atau hapus/arsipkan (`DELETE`). |
+| `/api/dashboard` | `GET` | Query: `month`, `rangeMode`, `startDate`, `endDate` | Endpoint agregasi utama (wajib login). Mengembalikan `currentUser`, `users`, `categories`, `wallets`, `walletBalances`, `transactions`, `monthTransactions`, `feedTransactions`, `budgetLimit`, `categoryLimits`, `prevMonthSummary`, `trend`, `recurring`, dan `goals`. |
+| `/api/transactions` | `GET` | Query: `scope=all\|period`, `skip`, `limit`, `search`, `type`, `role`, `wallet`, `category`, `subCategory`, `startDate`, `endDate` | Mendukung pagination & pencarian/filter **server-side** di seluruh histori MongoDB. |
+| `/api/transactions` | `POST` | JSON: `{ type, amount, category?, subCategory?, date, note?, role?, wallet, toWallet?, recurringId? }` | Mendukung `expense`, `income`, dan `transfer`. Member otomatis tercatat atas akun/role-nya sendiri; Admin dapat memilih role lain. |
+| `/api/transactions/[id]` | `PATCH` / `DELETE` | Path param `id` | Edit atau hapus transaksi. Member hanya boleh mengubah/menghapus transaksi miliknya sendiri; Admin bebas semua. |
+| `/api/budget` | `GET` / `PUT` | `PUT`: `{ month, limit?, categoryLimits?, copyFromMonth? }` | Ambil atau simpan target bulanan & amplop kategori; mendukung `copyFromMonth` untuk salin 1 klik dari bulan lalu. |
+| `/api/settings` | `GET` / `PUT` | JSON: `{ cycleStartDay }` | Ambil / simpan `cycleStartDay` (`1..31`) ke `settings` (`key: 'app_settings'`). |
+| `/api/recurring` | `GET` / `POST` | JSON: `{ title, type, amount, category, subCategory?, wallet, role, dayOfMonth }` | Daftar & tambah template rutin (mendukung `subCategory`). |
+| `/api/recurring/[id]` | `PATCH` / `DELETE` | Path param `id` | Edit atau hapus template rutin. |
+| `/api/goals` | `GET` / `POST` | JSON: `{ title, targetAmount, currentAmount?, deadline?, ownerRole, note? }` | Daftar & buat target tabungan baru. |
+| `/api/goals/[id]` | `PATCH` / `DELETE` | JSON: `{ addAmount }` atau edit penuh | Atomic `$inc` untuk `+ Nabung`, edit penuh, atau hapus target. |
+| `/api/export` | `GET` | Query: `month`, `rangeMode`, `startDate?`, `endDate?` | Runtime `nodejs`. Membuat file `.xlsx` 4 sheet (`Transaksi` termasuk `Sub-Kategori` & `Transfer`, `Ringkasan` termasuk Saldo Aktual Dompet, `Budget Kategori`, `Target Tabungan`). |
 
 ---
 

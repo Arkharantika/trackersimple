@@ -14,6 +14,7 @@ import ThemeCustomization from 'themes';
 import { store } from 'store';
 import { ConfigProvider } from 'contexts/ConfigContext';
 import { TrackerProvider } from 'contexts/TrackerContext';
+import PwaRegistrar from 'components/paradisa/PwaRegistrar';
 
 export default function ProviderWrapper({ children }: { children: ReactNode }) {
   return (
@@ -23,6 +24,7 @@ export default function ProviderWrapper({ children }: { children: ReactNode }) {
           <Locales>
             <NavigationScroll>
               <TrackerProvider>
+                <PwaRegistrar />
                 <Snackbar />
                 {children}
               </TrackerProvider>
