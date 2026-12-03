@@ -26,7 +26,7 @@ Aplikasi pencatatan, analitik, dan perencanaan keuangan keluarga bersama berbasi
 - **Ringkasan & Input (`/`)**:
   - 4 kartu KPI hero, strip Net Worth + Saving + **Saving Rate (%)**, pengingat otomatis (over-budget, tagihan rutin tertunda, hutang jatuh tempo), input kategori + **sub-kategori** + **Tag/Event (`#Tag`)**, serta riwayat transaksi **server-side search & filter**.
 - **Budget Kategori (`/budget-kategori`)**: Amplop anggaran per kategori dari Master Data + tombol **Salin dari Bulan Lalu** 1 klik.
-- **Analitik & Grafik (`/analitik`)**: Kesehatan arus kas (**Saving Rate**), tren 6 siklus, donut kategori + rincian sub-kategori, rekap per `#Tag`/Event, pengeluaran harian, kontribusi per anggota, dan saldo aktual per dompet.
+- **Analitik & Grafik (`/analitik`)**: Analitik fleksibel **per-user, multi-user, dan rentang tanggal bebas** (`7/30/90 Hari`, `Tahun Ini`, `Semua Waktu`, atau `Dari`–`Sampai`) dalam 3 tab: **Insight Otomatis**, **Saving Rate & Net Worth**, perbandingan periode sebelumnya, **Tren 6 Siklus**, **Arus Kas Kumulatif**, **Pengeluaran Harian**, **Donut Pengeluaran/Pemasukan & Sub-Kategori**, **Budget vs Realisasi**, **Pola Belanja per Hari (Sen–Min)**, **Top 5 Pengeluaran Terbesar**, **Kebiasaan Belanja Berulang**, rekap `#Tag`, **Perbandingan & Tren 6 Siklus per User**, serta saldo aktual dompet.
 - **Export Excel 6-Sheet (`.xlsx`) & PWA**: Laporan Excel lengkap (`Transaksi`, `Ringkasan & Net Worth`, `Saldo Dompet`, `Budget Kategori`, `Saving & Tabungan`, `Hutang & Piutang`) + siap *Add to Home Screen* di HP.
 
 ---

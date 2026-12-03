@@ -104,7 +104,7 @@ paradisa-tracker/
         ├── (dashboard)/
         │   ├── layout.tsx           # Membungkus halaman dengan MainLayout (tanpa AuthGuard)
         │   ├── page.tsx             # Route "/" — Ringkasan & Input + Riwayat Transaksi Lintas Bulan
-        │   ├── analitik/page.tsx    # Route "/analitik" — ApexCharts (Tren 6 bln, Donut, Harian, Anggota, Dompet)
+        │   ├── analitik/page.tsx    # Route "/analitik" — Analitik Multi-User & Rentang Tanggal (3 Tab: Ringkasan, Kategori & Pola, User & Dompet)
         │   ├── budget-kategori/page.tsx  # Route "/budget-kategori" — Budget amplop per kategori
         │   └── rutin-tabungan/page.tsx   # Route "/rutin-tabungan" — Tagihan rutin 1-klik & Target tabungan
         └── api/                     # 10 Route Handler Next.js (force-dynamic, terhubung ke MongoDB Atlas)
@@ -137,7 +137,10 @@ Jika Anda memodifikasi halaman atau API, pastikan seluruh fitur berikut tetap be
    - Kantong saving per kategori dengan **Setor (`+`)**, **Tarik (`-`)**, **Riwayat Mutasi Saving**, kalkulasi **Rekomendasi Nabung/Bulan**, edit, dan hapus.
 8. **Hutang, Piutang & Tagihan Rutin (`/hutang-rutin`)**:
    - Catat **Hutang Saya** & **Piutang** dengan cicilan, pelunasan, badge jatuh tempo, dan sinkron otomatis ke transaksi dompet, plus tab **Tagihan & Pemasukan Rutin** (1 klik akurat sesuai `cycleRange`). Route lama `/rutin-tabungan` redirect ke `/hutang-rutin`.
-9. **Export Excel 6-Sheet (`.xlsx`), Tag/Event & PWA**:
+9. **Analitik Multi-User & Rentang Tanggal (`/analitik`, `/api/analytics`)**:
+   - Mendukung filter preset periode (`Bulan Dipilih`, `7 Hari`, `30 Hari`, `90 Hari`, `Tahun Ini`, `Semua Waktu`), input bebas `Dari`–`Sampai`, chip **single-user / multi-user**, serta filter dompet & kategori.
+   - Terorganisasi dalam 3 tab (`Ringkasan`, `Kategori & Pola`, `User & Dompet`) mencakup Insight Otomatis, KPI + perbandingan periode sebelumnya, Tren 6 Siklus terfilter, Arus Kas Kumulatif, Pengeluaran Harian, Donut Pengeluaran/Pemasukan + Sub-Kategori, Budget vs Realisasi, Pola Hari (Sen–Min), Top 5 Pengeluaran Terbesar, Kebiasaan Berulang, Perbandingan Multi-User, Tren 6 Siklus per User, dan Saldo Dompet.
+10. **Export Excel 6-Sheet (`.xlsx`), Tag/Event & PWA**:
    - Transaksi mendukung `#Tag / Event` opsional untuk rekap proyek/liburan; endpoint `GET /api/export` menghasilkan 6 sheet lengkap; PWA aktif (`src/app/manifest.ts`, `public/sw.js`).
 
 ---
