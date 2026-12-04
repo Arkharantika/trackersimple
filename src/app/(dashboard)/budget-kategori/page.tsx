@@ -25,7 +25,8 @@ import {
 export default function BudgetKategoriPage() {
   const {
     currentUser,
-    activeExpenseCategories,
+    categories,
+    getTypeInfo,
     month,
     monthTransactions,
     budgetLimit,
@@ -42,16 +43,23 @@ export default function BudgetKategoriPage() {
   const spentByCategory = useMemo(() => {
     const map: Record<string, number> = {};
     monthTransactions.forEach((tx) => {
-      if (tx.type === 'expense') {
+      const ti = getTypeInfo(tx.type);
+      if (!ti.isTransfer && ti.direction === 'out' && !ti.isSaving) {
         map[tx.category] = (map[tx.category] || 0) + tx.amount;
       }
     });
     return map;
-  }, [monthTransactions]);
+  }, [monthTransactions, getTypeInfo]);
 
-  // Gabungkan kategori aktif dari Master Data + kategori lama yang masih punya limit/pengeluaran di siklus ini
+  // Gabungkan kategori aktif pengeluaran & bills (non-saving) + kategori lama yang masih punya limit/pengeluaran di siklus ini
   const budgetCategories = useMemo(() => {
-    const names = activeExpenseCategories.map((c) => c.name);
+    const names = categories
+      .filter((c) => {
+        if (c.active === false) return false;
+        const ti = getTypeInfo(c.type);
+        return ti.direction === 'out' && !ti.isSaving;
+      })
+      .map((c) => c.name);
     const set = new Set(names);
     Object.keys(categoryLimits || {}).forEach((k) => {
       if (!set.has(k)) {
@@ -66,7 +74,7 @@ export default function BudgetKategoriPage() {
       }
     });
     return names;
-  }, [activeExpenseCategories, categoryLimits, spentByCategory]);
+  }, [categories, getTypeInfo, categoryLimits, spentByCategory]);
 
   useEffect(() => {
     const initial: Record<string, string> = {};

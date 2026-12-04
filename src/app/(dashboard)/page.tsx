@@ -165,10 +165,11 @@ export default function OverviewPage() {
   const {
     currentUser,
     users,
+    activeTransactionTypes,
+    getTypeInfo,
+    getCategoriesForType,
     categories,
     availableTags,
-    activeExpenseCategories,
-    activeIncomeCategories,
     activeWallets,
     walletBalances,
     roleOptions,
@@ -244,12 +245,12 @@ export default function OverviewPage() {
 
   useEffect(() => {
     if (formType === 'transfer') return;
-    const list = formType === 'income' ? activeIncomeCategories : activeExpenseCategories;
+    const list = getCategoriesForType(formType);
     if (list.length > 0 && !list.some((c) => c.name === category)) {
       setCategory(list[0].name);
       setSubCategory('');
     }
-  }, [formType, activeExpenseCategories, activeIncomeCategories, category]);
+  }, [formType, getCategoriesForType, category]);
 
   useEffect(() => {
     if (activeWallets.length < 2) return;
@@ -370,8 +371,8 @@ export default function OverviewPage() {
   }, [historyScope, activeHasMore, triggerLoadMore]);
 
   const currentFormCategories = useMemo(
-    () => (formType === 'income' ? activeIncomeCategories : activeExpenseCategories),
-    [formType, activeExpenseCategories, activeIncomeCategories]
+    () => (formType === 'transfer' ? [] : getCategoriesForType(formType)),
+    [formType, getCategoriesForType]
   );
 
   const currentFormSubs = useMemo(() => {
@@ -408,7 +409,7 @@ export default function OverviewPage() {
       }
       return;
     }
-    const list = nextType === 'income' ? activeIncomeCategories : activeExpenseCategories;
+    const list = getCategoriesForType(nextType);
     if (!list.some((c) => c.name === category)) {
       setCategory(list[0]?.name || 'Lainnya');
     }
@@ -572,11 +573,12 @@ export default function OverviewPage() {
       }
       const g = byMonth.get(mKey)!;
       g.items.push(tx);
-      if (tx.type === 'income') g.income += tx.amount;
-      else if (tx.type === 'expense') g.expense += tx.amount;
+      const tInfo = getTypeInfo(tx.type);
+      if (tInfo.direction === 'in') g.income += tx.amount;
+      else if (!tInfo.isTransfer && !tInfo.isSaving) g.expense += tx.amount;
     });
     return groups;
-  }, [filteredTransactions]);
+  }, [filteredTransactions, getTypeInfo]);
 
   const budgetPct = budgetLimit > 0 ? Math.round((metrics.monthExpense / budgetLimit) * 100) : 0;
   const budgetRemaining = budgetLimit - metrics.monthExpense;
@@ -777,7 +779,7 @@ export default function OverviewPage() {
           }}
         >
           <HeroStatCard
-            label={rangeMode === 'month' ? 'Arus Kas Siklus Ini' : rangeMode === 'all' ? 'Arus Kas Semua Waktu' : 'Arus Kas Periode'}
+            label={rangeMode === 'month' ? 'Sisa Kas Siklus Ini' : rangeMode === 'all' ? 'Sisa Kas Semua Waktu' : 'Sisa Kas Periode'}
             value={formatRupiah(metrics.balance)}
             subText={`${transactions.length} transaksi`}
             deltaBadge={renderDeltaBadge(metrics.balance, prevMonthSummary.balance)}
@@ -793,25 +795,85 @@ export default function OverviewPage() {
             icon={<IconIncome size={24} />}
           />
           <HeroStatCard
-            label="Total Pengeluaran"
-            value={formatRupiah(metrics.expense)}
-            subText={rangeMode === 'all' ? 'Akumulasi keluar' : `Sblmnya: Rp ${formatCompactRupiah(prevMonthSummary.expense)}`}
-            deltaBadge={renderDeltaBadge(metrics.expense, prevMonthSummary.expense, true)}
+            label="Pengeluaran Operasional"
+            value={formatRupiah(metrics.operationalExpense)}
+            subText={
+              metrics.billsTotal > 0 || metrics.savingsTotal > 0
+                ? `Bills ${formatCompactRupiah(metrics.billsTotal)} • Savings ${formatCompactRupiah(metrics.savingsTotal)}`
+                : rangeMode === 'all'
+                  ? 'Belanja harian (exclude bills/saving)'
+                  : `Sblmnya: Rp ${formatCompactRupiah(prevMonthSummary.operationalExpense ?? prevMonthSummary.expense)}`
+            }
+            deltaBadge={renderDeltaBadge(
+              metrics.operationalExpense,
+              prevMonthSummary.operationalExpense ?? prevMonthSummary.expense,
+              true
+            )}
             bg="var(--lippo-stat-mahogany, var(--color-mahogany-700))"
             icon={<IconExpense size={24} />}
           />
           <HeroStatCard
-            label="Rata-rata / Hari"
+            label="Rata-rata Operasional / Hari"
             value={formatRupiah(metrics.avgDailyExpense)}
             subText={
               metrics.isCurrentMonth
-                ? `Est. akhir bln: Rp ${formatCompactRupiah(metrics.projectedExpense)}`
-                : `Rentang ${metrics.elapsedDays} hari`
+                ? `Est. operasional bln ini: Rp ${formatCompactRupiah(metrics.projectedExpense)}`
+                : `Rentang ${metrics.elapsedDays} hari (exclude bills/saving)`
             }
             bg="var(--lippo-status-additional-bg, var(--color-brass-700))"
             icon={<IconTrend size={24} />}
           />
         </Box>
+
+        {/* Strip Ringkasan per Jenis Transaksi (Dinamis dari Master Jenis) */}
+        {metrics.typeSummary.filter((ts) => ts.direction === 'out' && (ts.amount > 0 || ts.key === 'bills' || ts.key === 'savings')).length > 0 && (
+          <Box
+            sx={{
+              display: 'grid',
+              gap: 1.25,
+              gridTemplateColumns: {
+                xs: 'repeat(2, minmax(0, 1fr))',
+                md: `repeat(${Math.min(4, metrics.typeSummary.filter((ts) => ts.direction === 'out').length)}, minmax(0, 1fr))`
+              }
+            }}
+          >
+            {metrics.typeSummary
+              .filter((ts) => ts.direction === 'out')
+              .map((ts) => (
+                <Box
+                  key={ts.key}
+                  sx={{
+                    p: 1.5,
+                    borderRadius: '10px',
+                    bgcolor: 'var(--color-background-primary)',
+                    border: '1px solid var(--color-black-400)',
+                    minWidth: 0
+                  }}
+                >
+                  <Stack direction="row" spacing={0.75} alignItems="center">
+                    <Box sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: ts.color, flexShrink: 0 }} />
+                    <Typography noWrap sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+                      {ts.name}
+                    </Typography>
+                  </Stack>
+                  <Typography
+                    sx={{
+                      fontSize: { xs: '0.95rem', sm: '1.0625rem' },
+                      fontWeight: 700,
+                      color: 'var(--color-text-primary)',
+                      mt: 0.375,
+                      fontVariantNumeric: 'tabular-nums'
+                    }}
+                  >
+                    {formatRupiah(ts.amount)}
+                  </Typography>
+                  <Typography sx={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)' }}>
+                    {ts.count} tx • {ts.includeInDailyAvg ? 'Operasional' : ts.isSaving ? 'Savings / Goals' : 'Non-Operasional'}
+                  </Typography>
+                </Box>
+              ))}
+          </Box>
+        )}
 
         {/* Strip Posisi Kekayaan Bersih, Saving, & Kesehatan Arus Kas (Saving Rate) */}
         <Box
@@ -990,39 +1052,50 @@ export default function OverviewPage() {
             >
               <Box component="form" onSubmit={handleAddTransaction}>
                 <Stack spacing={2}>
-                  {/* Toggle Pengeluaran / Pemasukan / Transfer */}
-                  <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
-                    {(
-                      [
-                        ['expense', 'Pengeluaran', 'var(--color-accent-coral-background-fill)', 'var(--color-status-error-text)'],
-                        ['income', 'Pemasukan', 'var(--color-accent-green-background-fill)', 'var(--color-status-success-text)'],
-                        ['transfer', 'Transfer', 'var(--color-accent-blue-background-fill)', 'var(--color-status-info-text)']
-                      ] as const
-                    ).map(([key, label, activeBg, activeFg]) => {
-                      const active = formType === key;
+                  {/* Pemilih Jenis Transaksi (Dinamis dari Master Jenis + Transfer) */}
+                  <Stack direction="row" flexWrap="wrap" gap={0.75}>
+                    {[
+                      ...activeTransactionTypes.map((t) => ({ key: t.key, label: t.name, color: t.color })),
+                      { key: 'transfer', label: 'Transfer', color: '#2563EB' }
+                    ].map((opt) => {
+                      const active = formType === opt.key;
                       return (
                         <Box
-                          key={key}
+                          key={opt.key}
                           component="button"
                           type="button"
-                          onClick={() => handleSelectType(key)}
+                          onClick={() => handleSelectType(opt.key)}
                           sx={{
-                            height: 40,
+                            minHeight: 36,
+                            px: 1.35,
+                            py: 0.5,
                             borderRadius: '8px',
                             cursor: 'pointer',
-                            fontSize: '0.8125rem',
-                            fontWeight: 600,
-                            border: `1px solid ${active ? activeFg : 'var(--color-black-400)'}`,
-                            bgcolor: active ? activeBg : 'transparent',
-                            color: active ? activeFg : 'var(--color-text-secondary)',
+                            fontSize: '0.78rem',
+                            fontWeight: active ? 700 : 500,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 0.75,
+                            border: `1px solid ${active ? opt.color : 'var(--color-black-400)'}`,
+                            bgcolor: active ? opt.color : 'var(--color-black-200)',
+                            color: active ? '#FFFFFF' : 'var(--color-text-primary)',
                             transition: 'all .15s ease'
                           }}
                         >
-                          {label}
+                          <Box
+                            sx={{
+                              width: 7,
+                              height: 7,
+                              borderRadius: '50%',
+                              bgcolor: active ? '#FFFFFF' : opt.color,
+                              flexShrink: 0
+                            }}
+                          />
+                          {opt.label}
                         </Box>
                       );
                     })}
-                  </Box>
+                  </Stack>
 
                   {/* Nominal + Quick Amount Chips */}
                   <Box>
@@ -1156,7 +1229,7 @@ export default function OverviewPage() {
                       ? 'Menyimpan...'
                       : formType === 'transfer'
                         ? 'Simpan Transfer'
-                        : `Simpan ${formType === 'income' ? 'Pemasukan' : 'Pengeluaran'}`}
+                        : `Simpan ${getTypeInfo(formType).name}`}
                   </Button>
                 </Stack>
               </Box>
@@ -1353,9 +1426,8 @@ export default function OverviewPage() {
                     setFilterSubCategory('all');
                   }}
                   options={[
-                    { value: 'all', label: 'Semua Tipe' },
-                    { value: 'expense', label: 'Pengeluaran' },
-                    { value: 'income', label: 'Pemasukan' },
+                    { value: 'all', label: 'Semua Jenis' },
+                    ...activeTransactionTypes.map((t) => ({ value: t.key, label: t.name })),
                     { value: 'transfer', label: 'Transfer' }
                   ]}
                 />
@@ -1512,8 +1584,11 @@ export default function OverviewPage() {
                     {group.items.map((tx) => {
                       const dp = parseDateParts(tx.date);
                       const roleMeta = getRoleMeta(tx.role, users);
-                      const isIncome = tx.type === 'income';
-                      const isTransfer = tx.type === 'transfer';
+                      const tInfo = getTypeInfo(tx.type);
+                      const isIncome = tInfo.direction === 'in';
+                      const isTransfer = tInfo.isTransfer;
+                      const isSavingTx = tInfo.isSaving;
+                      const isNonOpBill = !isTransfer && tInfo.direction === 'out' && !tInfo.includeInDailyAvg && !tInfo.isSaving;
                       const canModify = canUserModifyTransaction(currentUser, tx);
 
                       return (
@@ -1576,11 +1651,14 @@ export default function OverviewPage() {
                                   fontSize: { xs: '0.875rem', sm: '0.9375rem' },
                                   fontWeight: 700,
                                   fontVariantNumeric: 'tabular-nums',
-                                  color: isTransfer
-                                    ? 'var(--color-status-info-text)'
-                                    : isIncome
-                                      ? 'var(--color-status-success-text)'
-                                      : 'var(--color-status-error-text)',
+                                  color:
+                                    isTransfer || isSavingTx
+                                      ? 'var(--color-status-info-text)'
+                                      : isIncome
+                                        ? 'var(--color-status-success-text)'
+                                        : isNonOpBill
+                                          ? 'var(--color-status-warning-text)'
+                                          : 'var(--color-status-error-text)',
                                   whiteSpace: 'nowrap',
                                   flexShrink: 0
                                 }}
@@ -1609,16 +1687,32 @@ export default function OverviewPage() {
                                     </Typography>
                                   </Stack>
                                 ) : (
-                                  <Typography
-                                    sx={{
-                                      fontSize: '0.75rem',
-                                      color: 'var(--color-text-secondary)',
-                                      wordBreak: 'break-word'
-                                    }}
-                                  >
-                                    {tx.category}
-                                    {tx.subCategory ? ` › ${tx.subCategory}` : ''} • {tx.wallet}
-                                  </Typography>
+                                  <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.625}>
+                                    {tx.type !== 'expense' && tx.type !== 'income' && (
+                                      <Chip
+                                        size="small"
+                                        label={tInfo.name}
+                                        sx={{
+                                          height: 18,
+                                          fontSize: '0.66rem',
+                                          fontWeight: 700,
+                                          bgcolor: 'var(--color-black-300)',
+                                          color: tInfo.color,
+                                          border: `1px solid ${tInfo.color}`
+                                        }}
+                                      />
+                                    )}
+                                    <Typography
+                                      sx={{
+                                        fontSize: '0.75rem',
+                                        color: 'var(--color-text-secondary)',
+                                        wordBreak: 'break-word'
+                                      }}
+                                    >
+                                      {tx.category}
+                                      {tx.subCategory ? ` › ${tx.subCategory}` : ''} • {tx.wallet}
+                                    </Typography>
+                                  </Stack>
                                 )}
                                 <Stack direction="row" alignItems="center" flexWrap="wrap" gap={0.5} sx={{ mt: 0.5 }}>
                                   <StatusPill label={roleMeta.label} type={roleMeta.statusType} size="small" />

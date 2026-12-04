@@ -37,7 +37,10 @@ export async function POST(request) {
     if (errorResponse) return errorResponse;
 
     const body = await request.json();
-    const type = body.type === 'income' ? 'income' : 'expense';
+    const rawType = String(body.type || 'expense').trim();
+    const typeDoc = await db.collection('transaction_types').findOne({ key: rawType });
+    const type = typeDoc ? typeDoc.key : rawType === 'income' ? 'income' : 'expense';
+    const typeLabel = typeDoc ? typeDoc.name : type === 'income' ? 'Pemasukan' : 'Pengeluaran';
     const name = String(body.name || '').trim().slice(0, 60);
     const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '').trim())
       ? String(body.color).trim()
@@ -54,7 +57,7 @@ export async function POST(request) {
     });
     if (existing) {
       return NextResponse.json(
-        { error: `Kategori "${name}" sudah ada pada tipe ${type === 'income' ? 'Pemasukan' : 'Pengeluaran'}.` },
+        { error: `Kategori "${name}" sudah ada pada jenis ${typeLabel}.` },
         { status: 409 }
       );
     }

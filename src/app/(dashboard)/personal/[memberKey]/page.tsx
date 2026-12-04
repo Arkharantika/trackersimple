@@ -104,6 +104,17 @@ interface CategoryBreakdownRow {
   subList: { sub: string; amount: number; pct: number }[];
 }
 
+interface PersonalTypeBreakdown {
+  key: string;
+  name: string;
+  direction: 'out' | 'in';
+  includeInDailyAvg: boolean;
+  isSaving: boolean;
+  color: string;
+  amount: number;
+  count: number;
+}
+
 interface PersonalDetailPayload {
   person: PersonProfile;
   allMembers: MemberIdentity[];
@@ -118,11 +129,16 @@ interface PersonalDetailPayload {
   summary: {
     income: number;
     expense: number;
+    operationalExpense?: number;
+    billsTotal?: number;
+    savingsTotal?: number;
+    totalOutflow?: number;
     transfer: number;
     balance: number;
     savingRate: number;
     txCount: number;
     expenseCount: number;
+    operationalCount?: number;
     incomeCount: number;
     elapsedDays: number;
     avgDailyExpense: number;
@@ -133,8 +149,11 @@ interface PersonalDetailPayload {
   prevSummary: {
     income: number;
     expense: number;
+    operationalExpense?: number;
     balance: number;
   };
+  typeBreakdown?: PersonalTypeBreakdown[];
+  categoriesByType?: Record<string, CategoryBreakdownRow[]>;
   insights: { type: 'success' | 'warning' | 'error' | 'info' | 'neutral'; text: string }[];
   transactions: Transaction[];
   trend: { month: string; income: number; expense: number; balance: number }[];
@@ -208,6 +227,8 @@ export default function PersonalDetailPage() {
   const chartTokens = useThemeChartTokens(mode);
   const {
     currentUser,
+    activeTransactionTypes,
+    getTypeInfo,
     month: ctxMonth,
     cycleRange: ctxCycleRange,
     rangeMode: ctxRangeMode,
@@ -227,12 +248,13 @@ export default function PersonalDetailPage() {
 
   // Page tab & interactive states
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
-  const [donutType, setDonutType] = useState<'expense' | 'income'>('expense');
+  const [donutType, setDonutType] = useState<string>('expense');
   const [selectedCategory, setSelectedCategory] = useState<string>('');
+  const [selectedSubCategory, setSelectedSubCategory] = useState<string>('');
 
   // Transaction list filter states (Tab Transaksi)
   const [txSearch, setTxSearch] = useState('');
-  const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'expense' | 'income' | 'transfer'>('all');
+  const [txTypeFilter, setTxTypeFilter] = useState<string>('all');
   const [txWalletFilter, setTxWalletFilter] = useState('all');
   const [txCategoryFilter, setTxCategoryFilter] = useState('all');
   const [txVisibleCount, setTxVisibleCount] = useState(40);
@@ -440,30 +462,57 @@ export default function PersonalDetailPage() {
     let inc = 0;
     let exp = 0;
     filteredTransactions.forEach((tx) => {
-      if (tx.type === 'income') inc += tx.amount;
-      else if (tx.type === 'expense') exp += tx.amount;
+      const ti = getTypeInfo(tx.type);
+      if (ti.direction === 'in') inc += tx.amount;
+      else if (!ti.isTransfer && !ti.isSaving) exp += tx.amount;
     });
     return { inc, exp };
-  }, [filteredTransactions]);
+  }, [filteredTransactions, getTypeInfo]);
 
   const hasTxFilter =
     txSearch.trim() !== '' || txTypeFilter !== 'all' || txWalletFilter !== 'all' || txCategoryFilter !== 'all';
 
-  // Donut datasets
+  // Donut datasets untuk semua Jenis (Pengeluaran, Bills, Savings/Invest, Pemasukan, + custom Jenis)
+  const availableDonutTypes = useMemo(() => {
+    if (data?.typeBreakdown && data.typeBreakdown.length > 0) return data.typeBreakdown;
+    return [
+      { key: 'expense', name: 'Pengeluaran', direction: 'out' as const, includeInDailyAvg: true, isSaving: false, color: '#F05A44', amount: data?.summary.operationalExpense ?? data?.summary.expense ?? 0, count: data?.summary.operationalCount ?? 0 },
+      { key: 'income', name: 'Pemasukan', direction: 'in' as const, includeInDailyAvg: false, isSaving: false, color: '#2E7D5B', amount: data?.summary.income ?? 0, count: data?.summary.incomeCount ?? 0 }
+    ];
+  }, [data]);
+
+  const activeDonutTypeObj = useMemo(
+    () => availableDonutTypes.find((t) => t.key === donutType) || availableDonutTypes[0],
+    [availableDonutTypes, donutType]
+  );
+
   const activeDonutList = useMemo(() => {
     if (!data) return [];
-    return donutType === 'expense' ? data.expenseCategories : data.incomeCategories;
+    if (data.categoriesByType && data.categoriesByType[donutType]) return data.categoriesByType[donutType];
+    return donutType === 'income' ? data.incomeCategories : data.expenseCategories;
   }, [data, donutType]);
 
   const activeDonutTotal = useMemo(() => {
-    if (!data) return 0;
-    return donutType === 'expense' ? data.summary.expense : data.summary.income;
-  }, [data, donutType]);
+    return activeDonutTypeObj?.amount ?? activeDonutList.reduce((acc, c) => acc + c.amount, 0);
+  }, [activeDonutTypeObj, activeDonutList]);
 
   const activeCategoryDetail = useMemo(() => {
     if (activeDonutList.length === 0) return null;
     return activeDonutList.find((c) => c.category === selectedCategory) || activeDonutList[0];
   }, [activeDonutList, selectedCategory]);
+
+  const drilldownTransactions = useMemo(() => {
+    if (!data?.transactions || !activeCategoryDetail) return [];
+    return data.transactions.filter((tx) => {
+      if (tx.type !== donutType) return false;
+      if (tx.category !== activeCategoryDetail.category) return false;
+      if (selectedSubCategory) {
+        const txSub = tx.subCategory || 'Tanpa Sub-Kategori';
+        if (txSub !== selectedSubCategory) return false;
+      }
+      return true;
+    });
+  }, [data?.transactions, donutType, activeCategoryDetail, selectedSubCategory]);
 
   const overviewCategoryDetail = useMemo(() => {
     if (!data || data.expenseCategories.length === 0) return null;
@@ -489,8 +538,10 @@ export default function PersonalDetailPage() {
   const isMe = Boolean(currentUser && data?.person?.userId && data.person.userId === currentUser.id);
 
   const renderTransactionRow = (tx: Transaction) => {
-    const isIncome = tx.type === 'income';
-    const isTransfer = tx.type === 'transfer';
+    const tInfo = getTypeInfo(tx.type);
+    const isIncome = tInfo.direction === 'in';
+    const isTransfer = tInfo.isTransfer;
+    const isSavingTx = tInfo.isSaving;
     const canModify = canUserModifyTransaction(currentUser, tx);
     const parts = parseDateParts(tx.date);
 
@@ -554,8 +605,8 @@ export default function PersonalDetailPage() {
                 flexShrink: 0,
                 color: isIncome
                   ? 'var(--color-status-success-text)'
-                  : isTransfer
-                    ? 'var(--color-text-primary)'
+                  : isTransfer || isSavingTx
+                    ? 'var(--color-status-info-text)'
                     : 'var(--color-status-error-text)'
               }}
             >
@@ -1536,13 +1587,12 @@ export default function PersonalDetailPage() {
                       size="small"
                       value={txTypeFilter}
                       onChange={(e) => {
-                        setTxTypeFilter(e.target.value as 'all' | 'expense' | 'income' | 'transfer');
+                        setTxTypeFilter(e.target.value);
                         setTxVisibleCount(40);
                       }}
                       options={[
-                        { value: 'all', label: 'Semua Tipe' },
-                        { value: 'expense', label: 'Pengeluaran' },
-                        { value: 'income', label: 'Pemasukan' },
+                        { value: 'all', label: 'Semua Jenis' },
+                        ...activeTransactionTypes.map((t) => ({ value: t.key, label: t.name })),
                         { value: 'transfer', label: 'Transfer' }
                       ]}
                     />
@@ -1750,31 +1800,41 @@ export default function PersonalDetailPage() {
                   }}
                 >
                   <FormSection
-                    title="Distribusi Kategori & Sub-Kategori"
-                    subtitle={`Total ${donutType === 'expense' ? 'pengeluaran' : 'pemasukan'}: ${formatRupiah(activeDonutTotal)}`}
-                    actions={
-                      <Box sx={{ width: { xs: '100%', sm: 220 } }}>
-                        <LippoTabs
-                          id="p-donut-tabs"
-                          level="card"
-                          size="small"
-                          ariaLabel="Jenis donut personal"
-                          value={donutType}
-                          onChange={(v) => {
-                            setDonutType(v as 'expense' | 'income');
-                            setSelectedCategory('');
-                          }}
-                          items={[
-                            { value: 'expense', label: 'Pengeluaran' },
-                            { value: 'income', label: 'Pemasukan' }
-                          ]}
-                        />
-                      </Box>
-                    }
+                    title="Distribusi Kategori, Sub-Kategori & Detail Transaksi"
+                    subtitle={`Total ${activeDonutTypeObj?.name || donutType}: ${formatRupiah(activeDonutTotal)} • Klik kategori/sub-kategori untuk rincian transaksi`}
                   >
+                    <Stack direction="row" flexWrap="wrap" gap={0.625} sx={{ mb: 1.75 }}>
+                      {availableDonutTypes.map((tb) => {
+                        const active = tb.key === donutType;
+                        return (
+                          <Chip
+                            key={tb.key}
+                            size="small"
+                            clickable
+                            onClick={() => {
+                              setDonutType(tb.key);
+                              setSelectedCategory('');
+                              setSelectedSubCategory('');
+                            }}
+                            label={`${tb.name} (${formatCompactRupiah(tb.amount)})`}
+                            sx={{
+                              fontSize: '0.73rem',
+                              fontWeight: active ? 700 : 500,
+                              bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)',
+                              color: active ? '#FFFFFF' : 'var(--color-text-primary)',
+                              border: `1px solid ${active ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                              '&:focus, &.Mui-focusVisible': {
+                                bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)'
+                              }
+                            }}
+                          />
+                        );
+                      })}
+                    </Stack>
+
                     {activeDonutList.length === 0 ? (
                       <Typography sx={{ fontSize: '0.875rem', color: 'var(--color-text-secondary)' }}>
-                        Belum ada data {donutType === 'expense' ? 'pengeluaran' : 'pemasukan'} pada periode ini.
+                        Belum ada data {activeDonutTypeObj?.name || donutType} pada periode ini.
                       </Typography>
                     ) : (
                       <Stack spacing={1.5}>
@@ -1815,7 +1875,7 @@ export default function PersonalDetailPage() {
                                       },
                                       total: {
                                         show: true,
-                                        label: donutType === 'expense' ? 'Total Keluar' : 'Total Masuk',
+                                        label: activeDonutTypeObj?.name || 'Total',
                                         fontSize: '11px',
                                         color: chartTokens.label,
                                         formatter: () => `Rp ${formatCompactRupiah(activeDonutTotal)}`
@@ -1836,7 +1896,10 @@ export default function PersonalDetailPage() {
                                 key={item.category}
                                 component="button"
                                 type="button"
-                                onClick={() => setSelectedCategory(item.category)}
+                                onClick={() => {
+                                  setSelectedCategory(item.category);
+                                  setSelectedSubCategory('');
+                                }}
                                 direction="row"
                                 spacing={1}
                                 alignItems="center"
@@ -1874,23 +1937,60 @@ export default function PersonalDetailPage() {
                             }}
                           >
                             <Typography sx={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--color-text-secondary)', mb: 0.75 }}>
-                              Rincian Sub-Kategori: {activeCategoryDetail.category}
+                              Sub-Kategori: {activeCategoryDetail.category} (klik untuk filter detail)
                             </Typography>
                             <Stack direction="row" flexWrap="wrap" gap={0.625}>
-                              {activeCategoryDetail.subList.map((s) => (
-                                <Chip
-                                  key={s.sub}
-                                  size="small"
-                                  label={`${s.sub}: ${formatRupiah(s.amount)} (${s.pct}%)`}
-                                  sx={{
-                                    height: 22,
-                                    fontSize: '0.72rem',
-                                    bgcolor: 'var(--color-background-primary)',
-                                    border: '1px solid var(--color-black-400)',
-                                    color: 'var(--color-text-primary)'
-                                  }}
-                                />
-                              ))}
+                              <Chip
+                                size="small"
+                                clickable
+                                label={`Semua (${activeCategoryDetail.count})`}
+                                onClick={() => setSelectedSubCategory('')}
+                                sx={{
+                                  height: 22,
+                                  fontSize: '0.72rem',
+                                  bgcolor: !selectedSubCategory ? 'var(--color-mahogany-700)' : 'var(--color-background-primary)',
+                                  border: `1px solid ${!selectedSubCategory ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                                  color: !selectedSubCategory ? '#FFFFFF' : 'var(--color-text-primary)'
+                                }}
+                              />
+                              {activeCategoryDetail.subList.map((s) => {
+                                const subActive = selectedSubCategory === s.sub;
+                                return (
+                                  <Chip
+                                    key={s.sub}
+                                    size="small"
+                                    clickable
+                                    label={`${s.sub}: ${formatRupiah(s.amount)} (${s.pct}%)`}
+                                    onClick={() => setSelectedSubCategory(subActive ? '' : s.sub)}
+                                    sx={{
+                                      height: 22,
+                                      fontSize: '0.72rem',
+                                      bgcolor: subActive ? 'var(--color-mahogany-700)' : 'var(--color-background-primary)',
+                                      border: `1px solid ${subActive ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                                      color: subActive ? '#FFFFFF' : 'var(--color-text-primary)'
+                                    }}
+                                  />
+                                );
+                              })}
+                            </Stack>
+                          </Box>
+                        )}
+
+                        {activeCategoryDetail && drilldownTransactions.length > 0 && (
+                          <Box
+                            sx={{
+                              p: 1.25,
+                              borderRadius: '8px',
+                              bgcolor: 'var(--color-black-200)',
+                              border: '1px solid var(--color-black-400)'
+                            }}
+                          >
+                            <Typography sx={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--color-text-primary)', mb: 1 }}>
+                              Detail Transaksi: {activeCategoryDetail.category}
+                              {selectedSubCategory ? ` › ${selectedSubCategory}` : ''} ({drilldownTransactions.length} tx)
+                            </Typography>
+                            <Stack spacing={0.75} sx={{ maxHeight: 280, overflowY: 'auto' }}>
+                              {drilldownTransactions.map(renderTransactionRow)}
                             </Stack>
                           </Box>
                         )}

@@ -116,7 +116,7 @@ function NetWorthHeroCard({
 }
 
 export default function DompetSaldoPage() {
-  const { currentUser, activeWallets, walletBalances, feedTransactions, metrics, fetchDashboard, notify } = useTracker();
+  const { currentUser, activeWallets, walletBalances, feedTransactions, getTypeInfo, metrics, fetchDashboard, notify } = useTracker();
 
   const [selectedWalletName, setSelectedWalletName] = useState<string>('');
 
@@ -483,9 +483,10 @@ export default function DompetSaldoPage() {
             ) : (
               <Box sx={{ borderRadius: '8px', border: '1px solid var(--color-black-400)', overflow: 'hidden' }}>
                 {selectedWalletHistory.map((tx) => {
-                  const isTransfer = tx.type === 'transfer';
+                  const tInfo = getTypeInfo(tx.type);
+                  const isTransfer = tInfo.isTransfer;
                   const isIncomingToThis =
-                    tx.type === 'income' || (isTransfer && tx.toWallet === effectiveSelectedWallet);
+                    tInfo.direction === 'in' || (isTransfer && tx.toWallet === effectiveSelectedWallet);
                   return (
                     <Box
                       key={tx.id}

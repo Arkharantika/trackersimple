@@ -5,6 +5,8 @@ import { ObjectId } from 'mongodb';
 import { getDb } from '@/lib/mongodb';
 import {
   DEFAULT_CATEGORIES_SEED,
+  DEFAULT_EXTRA_CATEGORIES_SEED,
+  DEFAULT_TRANSACTION_TYPES_SEED,
   DEFAULT_WALLETS_SEED,
   normalizeRole,
   normalizeStatusType
@@ -153,13 +155,13 @@ export async function ensureSeedData(db) {
       }
     }
 
-    // 2. Seed kategori bawaan jika koleksi categories masih kosong
-    const catCount = await db.collection('categories').countDocuments({});
-    if (catCount === 0) {
+    // 2. Seed jenis transaksi bawaan jika koleksi transaction_types masih kosong
+    const typeCount = await db.collection('transaction_types').countDocuments({});
+    if (typeCount === 0) {
       try {
-        await db.collection('categories').insertMany(
-          DEFAULT_CATEGORIES_SEED.map((c) => ({
-            ...c,
+        await db.collection('transaction_types').insertMany(
+          DEFAULT_TRANSACTION_TYPES_SEED.map((t) => ({
+            ...t,
             active: true,
             createdAt: now,
             updatedAt: now
@@ -171,7 +173,50 @@ export async function ensureSeedData(db) {
       }
     }
 
-    // 3. Seed dompet bawaan jika koleksi wallets masih kosong
+    // 3. Seed kategori bawaan jika koleksi categories masih kosong
+    const catCount = await db.collection('categories').countDocuments({});
+    if (catCount === 0) {
+      try {
+        await db.collection('categories').insertMany(
+          [...DEFAULT_CATEGORIES_SEED, ...DEFAULT_EXTRA_CATEGORIES_SEED].map((c) => ({
+            ...c,
+            active: true,
+            createdAt: now,
+            updatedAt: now
+          })),
+          { ordered: false }
+        );
+      } catch (err) {
+        if (err?.code !== 11000) throw err;
+      }
+    } else {
+      // Idempoten: untuk DB eksisting yang sudah punya kategori expense/income,
+      // tambahkan seed awal kategori bills & savings bila belum ada sama sekali (tidak mengubah data lama).
+      const extraTypes = ['bills', 'savings'];
+      for (const tKey of extraTypes) {
+        const exists = await db.collection('categories').countDocuments({ type: tKey });
+        if (exists === 0) {
+          const batch = DEFAULT_EXTRA_CATEGORIES_SEED.filter((c) => c.type === tKey);
+          if (batch.length > 0) {
+            try {
+              await db.collection('categories').insertMany(
+                batch.map((c) => ({
+                  ...c,
+                  active: true,
+                  createdAt: now,
+                  updatedAt: now
+                })),
+                { ordered: false }
+              );
+            } catch (err) {
+              if (err?.code !== 11000) throw err;
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Seed dompet bawaan jika koleksi wallets masih kosong
     const walletCount = await db.collection('wallets').countDocuments({});
     if (walletCount === 0) {
       try {

@@ -9,17 +9,21 @@ import {
   CATEGORIES,
   CategoryItem,
   CategoryType,
+  DEFAULT_TRANSACTION_TYPES_SEED,
   DebtItem,
   PeriodPreset,
   RangeMode,
   RecurringItem,
+  ResolvedTxTypeInfo,
   RoleMeta,
   SavingsGoal,
   Transaction,
+  TransactionTypeItem,
   TrendPoint,
   WALLETS,
   WalletBalance,
   WalletItem,
+  buildTypeMap,
   countDaysInclusive,
   diffDaysFromToday,
   formatDateDisplay,
@@ -32,6 +36,7 @@ import {
   getTodayMonth,
   normalizeCycleStartDay,
   normalizeWallet,
+  resolveTxTypeInfo,
   shiftDateDays
 } from 'lib/constants';
 import SettingsModal from 'components/paradisa/SettingsModal';
@@ -44,14 +49,30 @@ export interface RoleSummaryItem extends RoleMeta {
   count: number;
 }
 
+export interface TypeSummaryItem {
+  key: string;
+  name: string;
+  direction: 'out' | 'in';
+  includeInDailyAvg: boolean;
+  isSaving: boolean;
+  color: string;
+  amount: number;
+  count: number;
+}
+
 export interface TrackerMetrics {
   income: number;
   expense: number;
+  operationalExpense: number;
+  billsTotal: number;
+  savingsTotal: number;
+  totalOutflow: number;
   transfer: number;
   balance: number;
   savingRate: number;
   monthExpense: number;
   monthIncome: number;
+  typeSummary: TypeSummaryItem[];
   roleSummary: RoleSummaryItem[];
   avgDailyExpense: number;
   projectedExpense: number;
@@ -82,6 +103,11 @@ export interface TrackerContextValue {
   currentUser: AuthUser | null;
   authChecked: boolean;
   users: AuthUser[];
+  transactionTypes: TransactionTypeItem[];
+  activeTransactionTypes: TransactionTypeItem[];
+  typeMap: Record<string, TransactionTypeItem>;
+  getTypeInfo: (typeKey: string) => ResolvedTxTypeInfo;
+  getCategoriesForType: (typeKey: CategoryType) => CategoryItem[];
   categories: CategoryItem[];
   wallets: WalletItem[];
   walletBalances: WalletBalance[];
@@ -109,7 +135,14 @@ export interface TrackerContextValue {
   loadingMore: boolean;
   budgetLimit: number;
   categoryLimits: Record<string, number>;
-  prevMonthSummary: { income: number; expense: number; balance: number };
+  prevMonthSummary: {
+    income: number;
+    expense: number;
+    operationalExpense?: number;
+    bills?: number;
+    savings?: number;
+    balance: number;
+  };
   trend: TrendPoint[];
   recurring: RecurringItem[];
   goals: SavingsGoal[];
@@ -145,6 +178,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState<boolean>(false);
   const [users, setUsers] = useState<AuthUser[]>([]);
+  const [transactionTypes, setTransactionTypes] = useState<TransactionTypeItem[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [wallets, setWallets] = useState<WalletItem[]>([]);
   const [walletBalances, setWalletBalances] = useState<WalletBalance[]>([]);
@@ -258,6 +292,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         if (data.currentUser) setCurrentUser(data.currentUser);
         setAuthChecked(true);
         setUsers(Array.isArray(data.users) ? data.users : []);
+        setTransactionTypes(Array.isArray(data.transactionTypes) ? data.transactionTypes : []);
         setCategories(Array.isArray(data.categories) ? data.categories : []);
         setWallets(Array.isArray(data.wallets) ? data.wallets : []);
         setWalletBalances(Array.isArray(data.walletBalances) ? data.walletBalances : []);
@@ -572,33 +607,47 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [exporting, transactions.length, goals.length, debts.length, month, rangeMode, rangeStart, rangeEnd, notify]);
 
-  const activeExpenseCategories = useMemo(() => {
-    const list = categories.filter((c) => c.type === 'expense' && c.active !== false);
+  const activeTransactionTypes = useMemo(() => {
+    const list = transactionTypes.filter((t) => t.active !== false);
     if (list.length > 0) return list;
-    return CATEGORIES.expense.map((name, idx) => ({
-      id: `fallback-exp-${idx}`,
-      type: 'expense' as const,
-      name,
-      color: '#602626',
-      subCategories: [],
-      sortOrder: idx + 1,
+    return DEFAULT_TRANSACTION_TYPES_SEED.map((t, idx) => ({
+      id: `fallback-type-${idx}`,
+      ...t,
       active: true
     }));
-  }, [categories]);
+  }, [transactionTypes]);
 
-  const activeIncomeCategories = useMemo(() => {
-    const list = categories.filter((c) => c.type === 'income' && c.active !== false);
-    if (list.length > 0) return list;
-    return CATEGORIES.income.map((name, idx) => ({
-      id: `fallback-inc-${idx}`,
-      type: 'income' as const,
-      name,
-      color: '#2E7D5B',
-      subCategories: [],
-      sortOrder: idx + 1,
-      active: true
-    }));
-  }, [categories]);
+  const typeMap = useMemo(() => buildTypeMap(transactionTypes), [transactionTypes]);
+
+  const getTypeInfo = useCallback(
+    (typeKey: string): ResolvedTxTypeInfo => resolveTxTypeInfo(typeKey, typeMap),
+    [typeMap]
+  );
+
+  const getCategoriesForType = useCallback(
+    (typeKey: CategoryType): CategoryItem[] => {
+      const list = categories.filter((c) => c.type === typeKey && c.active !== false);
+      if (list.length > 0) return list;
+      const fallbackNames = CATEGORIES[typeKey];
+      if (Array.isArray(fallbackNames) && fallbackNames.length > 0) {
+        return fallbackNames.map((name, idx) => ({
+          id: `fallback-${typeKey}-${idx}`,
+          type: typeKey,
+          name,
+          color: typeKey === 'income' ? '#2E7D5B' : '#602626',
+          subCategories: [],
+          sortOrder: idx + 1,
+          active: true
+        }));
+      }
+      return [];
+    },
+    [categories]
+  );
+
+  const activeExpenseCategories = useMemo(() => getCategoriesForType('expense'), [getCategoriesForType]);
+
+  const activeIncomeCategories = useMemo(() => getCategoriesForType('income'), [getCategoriesForType]);
 
   const activeWallets = useMemo(() => {
     const list = wallets.filter((w) => w.active !== false);
@@ -655,12 +704,28 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
 
   const metrics: TrackerMetrics = useMemo(() => {
     let income = 0;
-    let expense = 0;
+    let operationalExpense = 0;
+    let billsTotal = 0;
+    let savingsTotal = 0;
     let transfer = 0;
     let monthExpense = 0;
     let monthIncome = 0;
     const byCatMonth: Record<string, number> = {};
     const byRole = new Map<string, RoleSummaryItem>();
+    const byType = new Map<string, TypeSummaryItem>();
+
+    activeTransactionTypes.forEach((t) => {
+      byType.set(t.key, {
+        key: t.key,
+        name: t.name,
+        direction: t.direction,
+        includeInDailyAvg: t.includeInDailyAvg,
+        isSaving: t.isSaving,
+        color: t.color,
+        amount: 0,
+        count: 0
+      });
+    });
 
     // Hanya inisialisasi role dari user aktif (tidak memunculkan role kosong yang tidak terdaftar)
     users
@@ -680,23 +745,50 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       const entry = byRole.get(key)!;
       entry.count += 1;
 
-      if (tx.type === 'income') {
+      const tInfo = resolveTxTypeInfo(tx.type, typeMap);
+      if (tInfo.isTransfer) {
+        transfer += tx.amount;
+        return;
+      }
+
+      if (!byType.has(tInfo.key)) {
+        byType.set(tInfo.key, {
+          key: tInfo.key,
+          name: tInfo.name,
+          direction: tInfo.direction as 'out' | 'in',
+          includeInDailyAvg: tInfo.includeInDailyAvg,
+          isSaving: tInfo.isSaving,
+          color: tInfo.color,
+          amount: 0,
+          count: 0
+        });
+      }
+      const tEntry = byType.get(tInfo.key)!;
+      tEntry.amount += tx.amount;
+      tEntry.count += 1;
+
+      if (tInfo.direction === 'in') {
         income += tx.amount;
         entry.income += tx.amount;
-      } else if (tx.type === 'transfer') {
-        transfer += tx.amount;
+      } else if (tInfo.isSaving) {
+        savingsTotal += tx.amount;
+      } else if (tInfo.includeInDailyAvg) {
+        operationalExpense += tx.amount;
+        entry.expense += tx.amount;
       } else {
-        expense += tx.amount;
+        billsTotal += tx.amount;
         entry.expense += tx.amount;
       }
     });
 
     monthTransactions.forEach((tx) => {
-      if (tx.type === 'expense') {
+      const tInfo = resolveTxTypeInfo(tx.type, typeMap);
+      if (tInfo.isTransfer) return;
+      if (tInfo.direction === 'in') {
+        monthIncome += tx.amount;
+      } else if (!tInfo.isSaving) {
         monthExpense += tx.amount;
         byCatMonth[tx.category] = (byCatMonth[tx.category] || 0) + tx.amount;
-      } else if (tx.type === 'income') {
-        monthIncome += tx.amount;
       }
     });
 
@@ -725,8 +817,11 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       totalRangeDays = elapsedDays;
     }
 
-    const avgDailyExpense = Math.round(expense / Math.max(1, elapsedDays));
-    const projectedExpense = isCurrentMonth ? avgDailyExpense * totalRangeDays : expense;
+    const expense = operationalExpense + billsTotal;
+    const totalOutflow = expense + savingsTotal;
+    // Rata-rata harian & proyeksi murni dari Pengeluaran Operasional (exclude Bills & Savings!)
+    const avgDailyExpense = Math.round(operationalExpense / Math.max(1, elapsedDays));
+    const projectedExpense = isCurrentMonth ? avgDailyExpense * totalRangeDays : operationalExpense;
 
     const overBudgetCats = Object.entries(categoryLimits)
       .filter(([cat, lim]) => lim > 0 && (byCatMonth[cat] || 0) > lim)
@@ -736,7 +831,7 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     const pendingRecs = recurring.filter((r) => !loggedRecSet.has(r.id));
     const pendingRecurringCount = pendingRecs.length;
     const pendingRecurringAmount = pendingRecs
-      .filter((r) => r.type === 'expense')
+      .filter((r) => resolveTxTypeInfo(r.type, typeMap).direction === 'out')
       .reduce((acc, r) => acc + r.amount, 0);
 
     const totalWalletBalance = walletBalances
@@ -759,17 +854,22 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     });
 
     const netWorth = totalWalletBalance + totalSavingBalance + totalReceivableOpen - totalPayableOpen;
-    const balance = income - expense;
+    const balance = income - totalOutflow;
     const savingRate = income > 0 ? Math.round(((income - expense) / income) * 100) : 0;
 
     return {
       income,
       expense,
+      operationalExpense,
+      billsTotal,
+      savingsTotal,
+      totalOutflow,
       transfer,
       balance,
       savingRate,
       monthExpense,
       monthIncome,
+      typeSummary: Array.from(byType.values()),
       roleSummary: Array.from(byRole.values()),
       avgDailyExpense,
       projectedExpense,
@@ -791,6 +891,8 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   }, [
     transactions,
     monthTransactions,
+    activeTransactionTypes,
+    typeMap,
     rangeMode,
     rangeStart,
     rangeEnd,
@@ -807,6 +909,11 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     currentUser,
     authChecked,
     users,
+    transactionTypes,
+    activeTransactionTypes,
+    typeMap,
+    getTypeInfo,
+    getCategoriesForType,
     categories,
     wallets,
     walletBalances,

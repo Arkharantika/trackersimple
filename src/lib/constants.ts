@@ -1,12 +1,35 @@
 export type RoleId = string;
 export type StatusPillType = 'info' | 'error' | 'waiting' | 'success' | 'additional' | 'neutral';
-export type TxType = 'expense' | 'income' | 'transfer';
-export type CategoryType = 'expense' | 'income';
+export type TransactionTypeDirection = 'out' | 'in';
+export type TxType = string;
+export type CategoryType = string;
 export type WalletType = 'cash' | 'bank' | 'ewallet' | 'credit' | 'other';
 export type DebtType = 'payable' | 'receivable';
 export type DebtStatus = 'open' | 'paid';
 export type RangeMode = 'month' | 'custom' | 'all';
 export type PeriodPreset = 'month' | '7d' | '30d' | 'all' | 'custom';
+
+export interface TransactionTypeItem {
+  id: string;
+  key: string;
+  name: string;
+  direction: TransactionTypeDirection;
+  includeInDailyAvg: boolean;
+  isSaving: boolean;
+  color: string;
+  sortOrder: number;
+  active: boolean;
+}
+
+export interface ResolvedTxTypeInfo {
+  key: string;
+  name: string;
+  direction: 'out' | 'in' | 'transfer';
+  includeInDailyAvg: boolean;
+  isSaving: boolean;
+  isTransfer: boolean;
+  color: string;
+}
 
 export interface AuthUser {
   id: string;
@@ -83,6 +106,9 @@ export interface TrendPoint {
   month: string;
   income: number;
   expense: number;
+  operationalExpense?: number;
+  bills?: number;
+  savings?: number;
   balance: number;
 }
 
@@ -271,6 +297,179 @@ export const CAT_COLORS: string[] = [
   '#4294FA',
   '#64748B'
 ];
+
+export const DEFAULT_TRANSACTION_TYPES_SEED: Array<{
+  key: string;
+  name: string;
+  direction: TransactionTypeDirection;
+  includeInDailyAvg: boolean;
+  isSaving: boolean;
+  color: string;
+  sortOrder: number;
+}> = [
+  {
+    key: 'expense',
+    name: 'Pengeluaran',
+    direction: 'out',
+    includeInDailyAvg: true,
+    isSaving: false,
+    color: '#F05A44',
+    sortOrder: 1
+  },
+  {
+    key: 'bills',
+    name: 'Bills / Tagihan Bulanan',
+    direction: 'out',
+    includeInDailyAvg: false,
+    isSaving: false,
+    color: '#D97706',
+    sortOrder: 2
+  },
+  {
+    key: 'savings',
+    name: 'Savings / Invest',
+    direction: 'out',
+    includeInDailyAvg: false,
+    isSaving: true,
+    color: '#2563EB',
+    sortOrder: 3
+  },
+  {
+    key: 'income',
+    name: 'Pemasukan',
+    direction: 'in',
+    includeInDailyAvg: false,
+    isSaving: false,
+    color: '#2E7D5B',
+    sortOrder: 4
+  }
+];
+
+export const DEFAULT_EXTRA_CATEGORIES_SEED: Array<{
+  type: CategoryType;
+  name: string;
+  color: string;
+  subCategories: string[];
+  sortOrder: number;
+}> = [
+  {
+    type: 'bills',
+    name: 'Tagihan Rumah',
+    color: '#D97706',
+    subCategories: ['Listrik', 'Air / PDAM', 'WiFi & Internet', 'Gas / IPL'],
+    sortOrder: 1
+  },
+  {
+    type: 'bills',
+    name: 'Cicilan & Kredit',
+    color: '#EA580C',
+    subCategories: ['Cicilan Barang', 'KPR / Sewa', 'Cicilan Kendaraan'],
+    sortOrder: 2
+  },
+  {
+    type: 'bills',
+    name: 'Langganan & Asuransi',
+    color: '#8B794F',
+    subCategories: ['BPJS / Asuransi', 'Streaming & Cloud', 'Pulsa Pascabayar'],
+    sortOrder: 3
+  },
+  {
+    type: 'savings',
+    name: 'Savings Biasa',
+    color: '#2563EB',
+    subCategories: ['Dana Darurat', 'Tabungan Rutin', 'Tabungan Kesehatan'],
+    sortOrder: 1
+  },
+  {
+    type: 'savings',
+    name: 'Financial Goals',
+    color: '#7C3AED',
+    subCategories: ['Tabungan Nikah', 'DP Rumah', 'Liburan', 'Pendidikan'],
+    sortOrder: 2
+  },
+  {
+    type: 'savings',
+    name: 'Investasi',
+    color: '#0D9488',
+    subCategories: ['Reksadana', 'Emas / Logam Mulia', 'Saham / SBN', 'Deposito'],
+    sortOrder: 3
+  }
+];
+
+export function slugifyTypeKey(name: string): string {
+  const base = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32);
+  return base || 'custom_type';
+}
+
+export function buildTypeMap(typesList?: TransactionTypeItem[]): Record<string, TransactionTypeItem> {
+  const map: Record<string, TransactionTypeItem> = {};
+  DEFAULT_TRANSACTION_TYPES_SEED.forEach((t, idx) => {
+    map[t.key] = { id: `default-${idx}`, ...t, active: true };
+  });
+  if (Array.isArray(typesList)) {
+    typesList.forEach((t) => {
+      if (t?.key) map[t.key] = t;
+    });
+  }
+  return map;
+}
+
+export function resolveTxTypeInfo(
+  typeKey: string,
+  typesOrMap?: TransactionTypeItem[] | Record<string, TransactionTypeItem>
+): ResolvedTxTypeInfo {
+  const key = String(typeKey || 'expense').trim() || 'expense';
+  if (key === 'transfer') {
+    return {
+      key: 'transfer',
+      name: 'Transfer',
+      direction: 'transfer',
+      includeInDailyAvg: false,
+      isSaving: false,
+      isTransfer: true,
+      color: '#64748B'
+    };
+  }
+
+  let found: TransactionTypeItem | undefined;
+  if (Array.isArray(typesOrMap)) {
+    found = typesOrMap.find((t) => t.key === key);
+  } else if (typesOrMap && typeof typesOrMap === 'object') {
+    found = typesOrMap[key];
+  }
+  if (!found) {
+    const def = DEFAULT_TRANSACTION_TYPES_SEED.find((t) => t.key === key);
+    if (def) {
+      return { ...def, isTransfer: false };
+    }
+  }
+  if (found) {
+    return {
+      key: found.key,
+      name: found.name,
+      direction: found.direction === 'in' ? 'in' : 'out',
+      includeInDailyAvg: found.direction === 'in' ? false : Boolean(found.includeInDailyAvg),
+      isSaving: found.direction === 'in' ? false : Boolean(found.isSaving),
+      isTransfer: false,
+      color: found.color || CAT_COLORS[0]
+    };
+  }
+
+  const isIncomeFallback = key === 'income';
+  return {
+    key,
+    name: isIncomeFallback ? 'Pemasukan' : key,
+    direction: isIncomeFallback ? 'in' : 'out',
+    includeInDailyAvg: !isIncomeFallback,
+    isSaving: false,
+    isTransfer: false,
+    color: isIncomeFallback ? '#2E7D5B' : '#F05A44'
+  };
+}
 
 export const DEFAULT_CATEGORIES_SEED: Array<{
   type: CategoryType;

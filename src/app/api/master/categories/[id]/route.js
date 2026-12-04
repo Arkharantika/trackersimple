@@ -22,6 +22,11 @@ export async function PATCH(request, { params }) {
     }
 
     const body = await request.json();
+    const requestedType = body.type !== undefined ? String(body.type || '').trim() : target.type;
+    const validTypeDoc = requestedType
+      ? await db.collection('transaction_types').findOne({ key: requestedType })
+      : null;
+    const nextType = validTypeDoc ? validTypeDoc.key : target.type;
     const name = body.name !== undefined ? String(body.name || '').trim().slice(0, 60) : target.name;
     const color =
       body.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(String(body.color || '').trim())
@@ -39,15 +44,18 @@ export async function PATCH(request, { params }) {
       return NextResponse.json({ error: 'Nama kategori wajib diisi.' }, { status: 400 });
     }
 
-    if (name.toLowerCase() !== String(target.name || '').toLowerCase()) {
+    if (
+      name.toLowerCase() !== String(target.name || '').toLowerCase() ||
+      nextType !== target.type
+    ) {
       const dup = await db.collection('categories').findOne({
         _id: { $ne: target._id },
-        type: target.type,
+        type: nextType,
         name: { $regex: `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' }
       });
       if (dup) {
         return NextResponse.json(
-          { error: `Kategori "${name}" sudah digunakan.` },
+          { error: `Kategori "${name}" sudah digunakan pada jenis tujuan.` },
           { status: 409 }
         );
       }
@@ -58,6 +66,7 @@ export async function PATCH(request, { params }) {
       { _id: target._id },
       {
         $set: {
+          type: nextType,
           name,
           color,
           subCategories,
@@ -67,19 +76,19 @@ export async function PATCH(request, { params }) {
       }
     );
 
-    // Jika nama kategori berubah, ikut perbarui referensi di transaksi, rutin, dan budget agar laporan tetap konsisten
-    if (name !== target.name) {
+    // Jika nama atau jenis kategori berubah, ikut perbarui referensi di transaksi, rutin, dan budget agar laporan tetap konsisten
+    if (name !== target.name || nextType !== target.type) {
       await Promise.all([
         db.collection('transactions').updateMany(
           { type: target.type, category: target.name },
-          { $set: { category: name } }
+          { $set: { type: nextType, category: name } }
         ),
         db.collection('recurring').updateMany(
           { type: target.type, category: target.name },
-          { $set: { category: name } }
+          { $set: { type: nextType, category: name } }
         )
       ]);
-      if (target.type === 'expense') {
+      if (name !== target.name) {
         const budgets = await db
           .collection('budgets')
           .find({ [`categoryLimits.${target.name}`]: { $exists: true } })
@@ -105,11 +114,11 @@ export async function PATCH(request, { params }) {
       if (fromSub && toSub) {
         await Promise.all([
           db.collection('transactions').updateMany(
-            { type: target.type, category: name, subCategory: fromSub },
+            { type: nextType, category: name, subCategory: fromSub },
             { $set: { subCategory: toSub } }
           ),
           db.collection('recurring').updateMany(
-            { type: target.type, category: name, subCategory: fromSub },
+            { type: nextType, category: name, subCategory: fromSub },
             { $set: { subCategory: toSub } }
           )
         ]);

@@ -55,8 +55,9 @@ type PageTab = 'debts' | 'recurring';
 export default function HutangRutinPage() {
   const {
     users,
-    activeExpenseCategories,
-    activeIncomeCategories,
+    activeTransactionTypes,
+    getCategoriesForType,
+    getTypeInfo,
     activeWallets,
     getSubCategoriesFor,
     month,
@@ -133,8 +134,8 @@ export default function HutangRutinPage() {
   }, [activeWallets, recWallet]);
 
   const recCategories = useMemo(
-    () => (recType === 'income' ? activeIncomeCategories : activeExpenseCategories),
-    [recType, activeExpenseCategories, activeIncomeCategories]
+    () => getCategoriesForType(recType),
+    [recType, getCategoriesForType]
   );
 
   useEffect(() => {
@@ -146,8 +147,8 @@ export default function HutangRutinPage() {
 
   const recSubs = useMemo(() => getSubCategoriesFor(recType, recCategory), [recType, recCategory, getSubCategoriesFor]);
   const editRecCategories = useMemo(
-    () => (editRecType === 'income' ? activeIncomeCategories : activeExpenseCategories),
-    [editRecType, activeExpenseCategories, activeIncomeCategories]
+    () => getCategoriesForType(editRecType),
+    [editRecType, getCategoriesForType]
   );
   const editRecSubs = useMemo(
     () => getSubCategoriesFor(editRecType, editRecCategory),
@@ -326,7 +327,7 @@ export default function HutangRutinPage() {
   // ==================== HANDLERS TAGIHAN RUTIN ==================== //
   function handleRecTypeChange(nextType: CategoryType) {
     setRecType(nextType);
-    const list = nextType === 'income' ? activeIncomeCategories : activeExpenseCategories;
+    const list = getCategoriesForType(nextType);
     if (!list.some((c) => c.name === recCategory)) {
       setRecCategory(list[0]?.name || 'Lainnya');
     }
@@ -710,36 +711,14 @@ export default function HutangRutinPage() {
             >
               <Box component="form" onSubmit={handleAddRecurring}>
                 <Stack spacing={1.75}>
-                  <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
-                    {(
-                      [
-                        ['expense', 'Tagihan / Keluar', 'var(--color-accent-coral-background-fill)', 'var(--color-status-error-text)'],
-                        ['income', 'Pemasukan Rutin', 'var(--color-accent-green-background-fill)', 'var(--color-status-success-text)']
-                      ] as const
-                    ).map(([key, label, activeBg, activeFg]) => {
-                      const active = recType === key;
-                      return (
-                        <Box
-                          key={key}
-                          component="button"
-                          type="button"
-                          onClick={() => handleRecTypeChange(key)}
-                          sx={{
-                            height: 36,
-                            borderRadius: '8px',
-                            cursor: 'pointer',
-                            fontSize: '0.8125rem',
-                            fontWeight: 600,
-                            border: `1px solid ${active ? activeFg : 'var(--color-black-400)'}`,
-                            bgcolor: active ? activeBg : 'transparent',
-                            color: active ? activeFg : 'var(--color-text-secondary)'
-                          }}
-                        >
-                          {label}
-                        </Box>
-                      );
-                    })}
-                  </Box>
+                  <Field
+                    type="select"
+                    size="small"
+                    label="Jenis Transaksi Rutin"
+                    value={recType}
+                    onChange={(e) => handleRecTypeChange(e.target.value)}
+                    options={activeTransactionTypes.map((t) => ({ value: t.key, label: t.name }))}
+                  />
 
                   <Field
                     size="small"
@@ -874,15 +853,20 @@ export default function HutangRutinPage() {
                         </Box>
 
                         <Stack alignItems="flex-end" spacing={0.75}>
-                          <Typography
-                            sx={{
-                              fontSize: '0.9375rem',
-                              fontWeight: 700,
-                              color: item.type === 'income' ? 'var(--color-status-success-text)' : 'var(--color-status-error-text)'
-                            }}
-                          >
-                            {item.type === 'income' ? '+' : '-'} {formatRupiah(item.amount)}
-                          </Typography>
+                            <Typography
+                              sx={{
+                                fontSize: '0.9375rem',
+                                fontWeight: 700,
+                                color:
+                                  getTypeInfo(item.type).direction === 'in'
+                                    ? 'var(--color-status-success-text)'
+                                    : getTypeInfo(item.type).isSaving
+                                      ? 'var(--color-status-info-text)'
+                                      : 'var(--color-status-error-text)'
+                              }}
+                            >
+                              {getTypeInfo(item.type).direction === 'in' ? '+' : '-'} {formatRupiah(item.amount)}
+                            </Typography>
                           <Stack direction="row" spacing={0.5} alignItems="center">
                             {isLogged ? (
                               <StatusPill label="Tercatat" type="success" size="small" icon={<IconCheck size={12} />} />
@@ -1186,43 +1170,21 @@ export default function HutangRutinPage() {
         }
       >
         <Stack spacing={2}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
-            {(
-              [
-                ['expense', 'Tagihan / Keluar', 'var(--color-accent-coral-background-fill)', 'var(--color-status-error-text)'],
-                ['income', 'Pemasukan Rutin', 'var(--color-accent-green-background-fill)', 'var(--color-status-success-text)']
-              ] as const
-            ).map(([key, label, activeBg, activeFg]) => {
-              const active = editRecType === key;
-              return (
-                <Box
-                  key={key}
-                  component="button"
-                  type="button"
-                  onClick={() => {
-                    setEditRecType(key);
-                    const list = key === 'income' ? activeIncomeCategories : activeExpenseCategories;
-                    if (!list.some((c) => c.name === editRecCategory)) {
-                      setEditRecCategory(list[0]?.name || 'Lainnya');
-                    }
-                    setEditRecSubCategory('');
-                  }}
-                  sx={{
-                    height: 36,
-                    borderRadius: '8px',
-                    cursor: 'pointer',
-                    fontSize: '0.8125rem',
-                    fontWeight: 600,
-                    border: `1px solid ${active ? activeFg : 'var(--color-black-400)'}`,
-                    bgcolor: active ? activeBg : 'transparent',
-                    color: active ? activeFg : 'var(--color-text-secondary)'
-                  }}
-                >
-                  {label}
-                </Box>
-              );
-            })}
-          </Box>
+          <Field
+            type="select"
+            label="Jenis Transaksi Rutin"
+            value={editRecType}
+            onChange={(e) => {
+              const key = e.target.value;
+              setEditRecType(key);
+              const list = getCategoriesForType(key);
+              if (!list.some((c) => c.name === editRecCategory)) {
+                setEditRecCategory(list[0]?.name || 'Lainnya');
+              }
+              setEditRecSubCategory('');
+            }}
+            options={activeTransactionTypes.map((t) => ({ value: t.key, label: t.name }))}
+          />
           <FormRow cols={2}>
             <Field label="Nama Tagihan / Rutin" required value={editRecTitle} onChange={(e) => setEditRecTitle(e.target.value)} />
             <Field

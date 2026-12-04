@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { requireAuth, serializeUser } from '@/lib/auth';
 import {
+  buildTypeMap,
   countDaysInclusive,
   getCycleDateRange,
   getCycleMonthForDate,
   normalizeCycleStartDay,
   normalizeRole,
   normalizeWallet,
+  resolveTxTypeInfo,
   shiftDateDays,
   shiftMonth
 } from '@/lib/constants';
@@ -16,6 +18,7 @@ import {
   serializeCategory,
   serializeDebt,
   serializeGoal,
+  serializeTransactionType,
   serializeWallet
 } from '@/lib/serializers';
 
@@ -110,6 +113,7 @@ export async function GET(request) {
       recurringDocs,
       goalDocs,
       debtDocs,
+      typeDocs,
       categoryDocs,
       walletDocs,
       walletAggRows,
@@ -131,7 +135,7 @@ export async function GET(request) {
               {
                 $match: {
                   date: { $gte: prevCustomRange.startDate, $lte: prevCustomRange.endDate },
-                  type: { $in: ['income', 'expense'] }
+                  type: { $ne: 'transfer' }
                 }
               },
               { $group: { _id: '$type', total: { $sum: '$amount' } } }
@@ -148,7 +152,7 @@ export async function GET(request) {
       db
         .collection('transactions')
         .find(
-          { date: { $gte: trendStart, $lte: trendEnd }, type: { $in: ['income', 'expense'] } },
+          { date: { $gte: trendStart, $lte: trendEnd }, type: { $ne: 'transfer' } },
           { projection: { date: 1, type: 1, amount: 1 } }
         )
         .toArray(),
@@ -156,6 +160,7 @@ export async function GET(request) {
       db.collection('recurring').find({}).sort({ dayOfMonth: 1, createdAt: 1 }).toArray(),
       db.collection('goals').find({}).sort({ createdAt: -1 }).toArray(),
       db.collection('debts').find({}).sort({ status: 1, dueDate: 1, createdAt: -1 }).toArray(),
+      db.collection('transaction_types').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
       db.collection('categories').find({}).sort({ type: 1, sortOrder: 1, name: 1 }).toArray(),
       db.collection('wallets').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
       db
@@ -173,41 +178,67 @@ export async function GET(request) {
       db.collection('transactions').distinct('tag', { tag: { $nin: ['', null] } })
     ]);
 
+    const transactionTypes = typeDocs.map(serializeTransactionType);
+    const typeMap = buildTypeMap(transactionTypes);
+
     const transactions = periodDocs.map((d) => mapTransaction(d, month));
     const monthTransactions = rangeMode === 'month' ? transactions : (cycleDocs || []).map((d) => mapTransaction(d, month));
     const feedTransactions = feedDocs.map((d) => mapTransaction(d, month));
 
     const trendMap = {};
     sixMonths.forEach((m) => {
-      trendMap[m] = { month: m, income: 0, expense: 0, balance: 0 };
+      trendMap[m] = { month: m, income: 0, expense: 0, operationalExpense: 0, bills: 0, savings: 0, balance: 0 };
     });
     trendDocs.forEach((doc) => {
-      if (doc.type === 'transfer') return;
+      const info = resolveTxTypeInfo(doc.type, typeMap);
+      if (info.isTransfer) return;
       const cycleM = getCycleMonthForDate(doc.date, cycleStartDay);
       if (!trendMap[cycleM]) return;
       const val = Math.round(Number(doc.amount) || 0);
-      if (doc.type === 'income') trendMap[cycleM].income += val;
-      else trendMap[cycleM].expense += val;
+      if (info.direction === 'in') {
+        trendMap[cycleM].income += val;
+      } else if (info.isSaving) {
+        trendMap[cycleM].savings += val;
+      } else if (info.includeInDailyAvg) {
+        trendMap[cycleM].operationalExpense += val;
+        trendMap[cycleM].expense += val;
+      } else {
+        trendMap[cycleM].bills += val;
+        trendMap[cycleM].expense += val;
+      }
     });
 
     const trend = sixMonths.map((m) => {
       const item = trendMap[m];
-      item.balance = item.income - item.expense;
+      item.balance = item.income - (item.operationalExpense + item.bills + item.savings);
       return item;
     });
 
-    let prevSummary = { income: 0, expense: 0, balance: 0 };
+    let prevSummary = { income: 0, expense: 0, operationalExpense: 0, bills: 0, savings: 0, balance: 0 };
     if (rangeMode === 'month') {
       prevSummary = trendMap[prevMonth] || prevSummary;
     } else if (rangeMode === 'custom' && Array.isArray(prevCustomAgg)) {
       let inc = 0;
-      let exp = 0;
+      let opExp = 0;
+      let bills = 0;
+      let savings = 0;
       prevCustomAgg.forEach((row) => {
+        const info = resolveTxTypeInfo(row._id, typeMap);
+        if (info.isTransfer) return;
         const val = Math.round(Number(row.total) || 0);
-        if (row._id === 'income') inc += val;
-        else if (row._id === 'expense') exp += val;
+        if (info.direction === 'in') inc += val;
+        else if (info.isSaving) savings += val;
+        else if (info.includeInDailyAvg) opExp += val;
+        else bills += val;
       });
-      prevSummary = { income: inc, expense: exp, balance: inc - exp };
+      prevSummary = {
+        income: inc,
+        expense: opExp + bills,
+        operationalExpense: opExp,
+        bills,
+        savings,
+        balance: inc - (opExp + bills + savings)
+      };
     }
 
     const categoryLimits = {};
@@ -221,7 +252,7 @@ export async function GET(request) {
     const recurring = recurringDocs.map((doc) => ({
       id: doc._id.toString(),
       title: doc.title || '',
-      type: doc.type === 'income' ? 'income' : 'expense',
+      type: String(doc.type || 'expense').trim() || 'expense',
       amount: Math.round(Number(doc.amount) || 0),
       category: doc.category || 'Tagihan & Utilitas',
       subCategory: String(doc.subCategory || ''),
@@ -234,7 +265,7 @@ export async function GET(request) {
     const debts = debtDocs.map(serializeDebt);
     const categories = categoryDocs.map(serializeCategory);
     const wallets = walletDocs.map(serializeWallet);
-    const walletBalances = computeWalletBalances(walletDocs, walletAggRows);
+    const walletBalances = computeWalletBalances(walletDocs, walletAggRows, transactionTypes);
     const users = userDocs.map(serializeUser);
     const availableTags = (Array.isArray(distinctTags) ? distinctTags : [])
       .map((t) => String(t || '').trim())
@@ -244,6 +275,7 @@ export async function GET(request) {
     return NextResponse.json({
       currentUser,
       users,
+      transactionTypes,
       categories,
       wallets,
       walletBalances,

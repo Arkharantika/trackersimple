@@ -22,7 +22,8 @@ Aplikasi pencatatan, analitik, dan perencanaan keuangan keluarga bersama berbasi
   - Kelola **Hutang Saya** & **Piutang** lengkap dengan cicilan sebagian, pelunasan penuh, badge jatuh tempo (`H-7` / lewat), riwayat cicilan, dan sinkron otomatis ke saldo dompet.
   - Template **Tagihan & Pemasukan Rutin** dengan pencatatan 1 klik akurat sesuai siklus gajian (`cycleStartDay`).
 - **Master Data Fleksibel (`/master-data`, khusus Admin)**:
-  - Kelola **Kategori Pengeluaran**, **Kategori Pemasukan**, **Sub-Kategori** per kategori, serta **Dompet / Sumber Dana** beserta saldo awalnya.
+  - Kelola **Jenis Transaksi Kustom** (*Pengeluaran Operasional*, *Bills / Tagihan Bulanan*, *Savings / Invest*, *Pemasukan*, serta bebas tambah/edit/hapus jenis sendiri seperti *Financial Goals*), lengkap dengan pengaturan apakah masuk hitungan *Rata-rata Harian* atau dihitung sebagai *Saving Rate*.
+  - Kelola **Kategori & Sub-Kategori** untuk setiap jenis (bisa memindahkan kategori antar jenis sekaligus menyelaraskan transaksi lama), serta **Dompet / Sumber Dana** beserta saldo awalnya.
 - **Ringkasan & Input (`/`)**:
   - 4 kartu KPI hero, strip Net Worth + Saving + **Saving Rate (%)**, pengingat otomatis (over-budget, tagihan rutin tertunda, hutang jatuh tempo), input kategori + **sub-kategori** + **Tag/Event (`#Tag`)**, serta riwayat transaksi **server-side search & filter**.
 - **Budget Kategori (`/budget-kategori`)**: Amplop anggaran per kategori dari Master Data + tombol **Salin dari Bulan Lalu** 1 klik.

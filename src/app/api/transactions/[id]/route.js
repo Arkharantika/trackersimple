@@ -33,8 +33,14 @@ export async function PATCH(request, { params }) {
     }
 
     const body = await request.json();
-    const rawType = String(body.type || existing.type || 'expense');
-    const type = rawType === 'income' || rawType === 'transfer' ? rawType : 'expense';
+    const rawType = String(body.type || existing.type || 'expense').trim();
+    let type = existing.type || 'expense';
+    if (rawType === 'transfer') {
+      type = 'transfer';
+    } else {
+      const typeDoc = await db.collection('transaction_types').findOne({ key: rawType });
+      type = typeDoc ? typeDoc.key : rawType === 'income' ? 'income' : 'expense';
+    }
     const amount = Math.round(Number(body.amount) || 0);
     const category =
       type === 'transfer'

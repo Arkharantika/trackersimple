@@ -536,13 +536,38 @@ export default function TabunganPage() {
               onChange={(e) => setGTitle(e.target.value)}
             />
             <Field
-              type="select"
-              label="Kategori Saving"
+              label="Kategori Saving (bisa ketik custom)"
+              placeholder="Contoh: Tabungan Nikah, Dana Darurat..."
               value={gCategory}
               onChange={(e) => setGCategory(e.target.value)}
-              options={SAVING_CATEGORIES.map((c) => ({ value: c, label: c }))}
+              inputProps={{ maxLength: 50 }}
             />
           </FormRow>
+          <Stack direction="row" flexWrap="wrap" gap={0.625}>
+            {Array.from(new Set([...SAVING_CATEGORIES, ...goals.map((g) => g.category).filter(Boolean)])).map((cat) => {
+              const active = gCategory.trim().toLowerCase() === cat.toLowerCase();
+              return (
+                <Chip
+                  key={cat}
+                  size="small"
+                  clickable
+                  label={cat}
+                  onClick={() => setGCategory(cat)}
+                  sx={{
+                    height: 24,
+                    fontSize: '0.72rem',
+                    fontWeight: active ? 700 : 500,
+                    bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)',
+                    color: active ? '#FFFFFF' : 'var(--color-text-primary)',
+                    border: `1px solid ${active ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                    '&:focus, &.Mui-focusVisible': {
+                      bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)'
+                    }
+                  }}
+                />
+              );
+            })}
+          </Stack>
           <FormRow cols={2}>
             <Field
               label="Target Nominal"

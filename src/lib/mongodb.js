@@ -28,6 +28,7 @@ export async function getDb() {
       db.collection('transactions').createIndex({ month: 1, date: -1 }),
       db.collection('transactions').createIndex({ date: -1, createdAt: -1 }),
       db.collection('transactions').createIndex({ userId: 1, date: -1 }),
+      db.collection('transactions').createIndex({ type: 1, date: -1 }),
       db.collection('transactions').createIndex({ category: 1, date: -1 }),
       db.collection('transactions').createIndex({ tag: 1 }),
       db.collection('budgets').createIndex({ month: 1 }, { unique: true }),
@@ -37,6 +38,7 @@ export async function getDb() {
       db.collection('debts').createIndex({ status: 1, dueDate: 1 }),
       db.collection('debts').createIndex({ createdAt: -1 }),
       db.collection('users').createIndex({ pinLookup: 1 }, { unique: true }),
+      db.collection('transaction_types').createIndex({ key: 1 }, { unique: true }),
       db.collection('categories').createIndex({ type: 1, name: 1 }, { unique: true }),
       db.collection('wallets').createIndex({ name: 1 }, { unique: true })
     ]).catch(() => {

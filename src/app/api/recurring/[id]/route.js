@@ -17,7 +17,9 @@ export async function PATCH(request, { params }) {
 
     const body = await request.json();
     const title = String(body.title || '').trim().slice(0, 80);
-    const type = body.type === 'income' ? 'income' : 'expense';
+    const rawType = String(body.type || 'expense').trim();
+    const typeDoc = await db.collection('transaction_types').findOne({ key: rawType });
+    const type = typeDoc ? typeDoc.key : rawType === 'income' ? 'income' : 'expense';
     const amount = Math.round(Number(body.amount) || 0);
     const category = String(body.category || '').trim().slice(0, 60) || 'Tagihan & Utilitas';
     const subCategory = String(body.subCategory || '').trim().slice(0, 60);

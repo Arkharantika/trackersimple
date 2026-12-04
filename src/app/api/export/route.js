@@ -3,11 +3,19 @@ import ExcelJS from 'exceljs';
 import { requireAuth } from '@/lib/auth';
 import {
   CATEGORIES,
+  buildTypeMap,
   getCycleDateRange,
   normalizeCycleStartDay,
-  normalizeRole
+  normalizeRole,
+  resolveTxTypeInfo
 } from '@/lib/constants';
-import { computeWalletBalances, mapTransaction, serializeDebt, serializeGoal } from '@/lib/serializers';
+import {
+  computeWalletBalances,
+  mapTransaction,
+  serializeDebt,
+  serializeGoal,
+  serializeTransactionType
+} from '@/lib/serializers';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -79,7 +87,7 @@ export async function GET(request) {
       fileSuffix = `${startDate}_sd_${endDate}`;
     }
 
-    const [txDocs, cycleDocs, budgetDoc, goalDocs, debtDocs, catDocs, walletDocs, walletAggRows] = await Promise.all([
+    const [txDocs, cycleDocs, budgetDoc, goalDocs, debtDocs, typeDocs, catDocs, walletDocs, walletAggRows] = await Promise.all([
       db.collection('transactions').find(txFilter).sort({ date: -1, createdAt: -1 }).toArray(),
       rangeMode === 'month'
         ? Promise.resolve(null)
@@ -90,7 +98,8 @@ export async function GET(request) {
       db.collection('budgets').findOne({ month }),
       db.collection('goals').find({}).sort({ createdAt: -1 }).toArray(),
       db.collection('debts').find({}).sort({ status: 1, dueDate: 1 }).toArray(),
-      db.collection('categories').find({ type: 'expense' }).sort({ sortOrder: 1, name: 1 }).toArray(),
+      db.collection('transaction_types').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
+      db.collection('categories').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
       db.collection('wallets').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
       db
         .collection('transactions')
@@ -105,9 +114,12 @@ export async function GET(request) {
         .toArray()
     ]);
 
+    const transactionTypes = typeDocs.map(serializeTransactionType);
+    const typeMap = buildTypeMap(transactionTypes);
+
     const transactions = txDocs.map((d) => mapTransaction(d, month));
     const cycleTransactions = rangeMode === 'month' ? transactions : (cycleDocs || []).map((d) => mapTransaction(d, month));
-    const walletBalances = computeWalletBalances(walletDocs, walletAggRows);
+    const walletBalances = computeWalletBalances(walletDocs, walletAggRows, transactionTypes);
     const goals = goalDocs.map(serializeGoal);
     const debts = debtDocs.map(serializeDebt);
 
@@ -115,29 +127,38 @@ export async function GET(request) {
     const categoryLimits = (budgetDoc && budgetDoc.categoryLimits) || {};
 
     let totalIncome = 0;
-    let totalExpense = 0;
+    let totalOperational = 0;
+    let totalBills = 0;
+    let totalSavings = 0;
     let totalTransfer = 0;
     let cycleExpense = 0;
     const expenseByCatCycle = {};
     const statsByRole = {};
 
     transactions.forEach((tx) => {
+      const tInfo = resolveTxTypeInfo(tx.type, typeMap);
       if (!statsByRole[tx.role]) statsByRole[tx.role] = { income: 0, expense: 0, count: 0 };
       statsByRole[tx.role].count += 1;
 
-      if (tx.type === 'income') {
+      if (tInfo.isTransfer) {
+        totalTransfer += tx.amount;
+      } else if (tInfo.direction === 'in') {
         totalIncome += tx.amount;
         statsByRole[tx.role].income += tx.amount;
-      } else if (tx.type === 'transfer') {
-        totalTransfer += tx.amount;
+      } else if (tInfo.isSaving) {
+        totalSavings += tx.amount;
       } else {
-        totalExpense += tx.amount;
+        if (tInfo.includeInDailyAvg) totalOperational += tx.amount;
+        else totalBills += tx.amount;
         statsByRole[tx.role].expense += tx.amount;
       }
     });
 
+    const totalExpense = totalOperational + totalBills;
+
     cycleTransactions.forEach((tx) => {
-      if (tx.type === 'expense') {
+      const tInfo = resolveTxTypeInfo(tx.type, typeMap);
+      if (!tInfo.isTransfer && tInfo.direction === 'out' && !tInfo.isSaving) {
         cycleExpense += tx.amount;
         expenseByCatCycle[tx.category] = (expenseByCatCycle[tx.category] || 0) + tx.amount;
       }
@@ -153,7 +174,7 @@ export async function GET(request) {
       .reduce((s, d) => s + Math.max(0, d.totalAmount - d.paidAmount), 0);
     const netWorth = totalWalletBal + totalSavingBal + totalReceivableOpen - totalPayableOpen;
 
-    const balance = totalIncome - totalExpense;
+    const balance = totalIncome - (totalExpense + totalSavings);
     const savingRate = totalIncome > 0 ? Math.round(((totalIncome - totalExpense) / totalIncome) * 100) : 0;
 
     const workbook = new ExcelJS.Workbook();
@@ -182,10 +203,17 @@ export async function GET(request) {
     txSheet.getCell('I1').alignment = { vertical: 'middle', horizontal: 'right' };
 
     transactions.forEach((tx, index) => {
-      const isIncome = tx.type === 'income';
-      const isTransfer = tx.type === 'transfer';
-      const typeLabel = isIncome ? 'Pemasukan' : isTransfer ? 'Transfer' : 'Pengeluaran';
-      const colorArgb = isIncome ? 'FF059669' : isTransfer ? 'FF2563EB' : 'FFDC2626';
+      const tInfo = resolveTxTypeInfo(tx.type, typeMap);
+      const isTransfer = tInfo.isTransfer;
+      const typeLabel = tInfo.name;
+      const colorArgb =
+        tInfo.direction === 'in'
+          ? 'FF059669'
+          : isTransfer || tInfo.isSaving
+            ? 'FF2563EB'
+            : !tInfo.includeInDailyAvg
+              ? 'FFD97706'
+              : 'FFDC2626';
       const walletDisplay = isTransfer && tx.toWallet ? `${tx.wallet} → ${tx.toWallet}` : tx.wallet;
 
       const row = txSheet.addRow({
@@ -242,10 +270,12 @@ export async function GET(request) {
     mainHeader.getCell(2).alignment = { vertical: 'middle', horizontal: 'right' };
 
     const summaryRows = [
-      ['Total Pemasukan', totalIncome, `${transactions.filter((t) => t.type === 'income').length} transaksi`, 'FF059669'],
-      ['Total Pengeluaran', totalExpense, `${transactions.filter((t) => t.type === 'expense').length} transaksi`, 'FFDC2626'],
-      ['Saldo Arus Kas Periode', balance, `Saving Rate: ${savingRate}%`, balance >= 0 ? 'FF059669' : 'FFDC2626'],
-      ['Total Transfer Antar Dompet', totalTransfer, `${transactions.filter((t) => t.type === 'transfer').length} transaksi`, 'FF2563EB'],
+      ['Total Pemasukan', totalIncome, `${transactions.filter((t) => resolveTxTypeInfo(t.type, typeMap).direction === 'in').length} transaksi`, 'FF059669'],
+      ['Pengeluaran Operasional (Harian)', totalOperational, 'Masuk hitungan rata-rata harian', 'FFDC2626'],
+      ['Bills / Tagihan Bulanan', totalBills, 'Kewajiban tetap / non-operasional', 'FFD97706'],
+      ['Savings / Invest / Goals', totalSavings, 'Alokasi tabungan & investasi', 'FF2563EB'],
+      ['Sisa Kas Bebas Periode', balance, `Saving Rate: ${savingRate}%`, balance >= 0 ? 'FF059669' : 'FFDC2626'],
+      ['Total Transfer Antar Dompet', totalTransfer, `${transactions.filter((t) => t.type === 'transfer').length} transaksi`, 'FF64748B'],
       [
         `Target Budget (${month})`,
         budgetLimit,

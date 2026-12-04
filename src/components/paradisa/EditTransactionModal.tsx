@@ -43,8 +43,8 @@ interface EditTransactionModalProps {
 export default function EditTransactionModal({ transaction, onSave, onClose }: EditTransactionModalProps) {
   const {
     users,
-    activeExpenseCategories,
-    activeIncomeCategories,
+    activeTransactionTypes,
+    getCategoriesForType,
     activeWallets,
     getSubCategoriesFor
   } = useTracker();
@@ -63,14 +63,14 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
 
   useEffect(() => {
     if (!transaction) return;
-    const t: TxType =
-      transaction.type === 'income' || transaction.type === 'transfer' ? transaction.type : 'expense';
+    const t: TxType = String(transaction.type || 'expense').trim() || 'expense';
     setType(t);
     setAmountInput(formatNumericInput(transaction.amount));
+    const cats = t === 'transfer' ? [] : getCategoriesForType(t);
     setCategory(
       t === 'transfer'
         ? TRANSFER_CATEGORY
-        : transaction.category || activeExpenseCategories[0]?.name || 'Lainnya'
+        : transaction.category || cats[0]?.name || 'Lainnya'
     );
     setSubCategory(t === 'transfer' ? '' : transaction.subCategory || '');
     setDate(transaction.date || '');
@@ -79,11 +79,11 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
     setNote(transaction.note || '');
     setTag(transaction.tag || '');
     setError('');
-  }, [transaction, activeExpenseCategories, activeWallets]);
+  }, [transaction, getCategoriesForType, activeWallets]);
 
   const activeCatsForType = useMemo(
-    () => (type === 'income' ? activeIncomeCategories : activeExpenseCategories),
-    [type, activeExpenseCategories, activeIncomeCategories]
+    () => (type === 'transfer' ? [] : getCategoriesForType(type)),
+    [type, getCategoriesForType]
   );
 
   const subCategories = useMemo(() => {
@@ -134,7 +134,7 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
       }
       return;
     }
-    const list = nextType === 'income' ? activeIncomeCategories : activeExpenseCategories;
+    const list = getCategoriesForType(nextType);
     const nextCat = list.some((c) => c.name === category) ? category : list[0]?.name || 'Lainnya';
     setCategory(nextCat);
     setSubCategory('');
@@ -232,43 +232,54 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
           </Stack>
         )}
 
-        {/* Tipe Transaksi */}
+        {/* Jenis Transaksi (Dinamis dari Master Data + Transfer) */}
         <Box>
           <Typography sx={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--color-text-primary)', mb: 0.75 }}>
-            Tipe Transaksi
+            Jenis Transaksi
           </Typography>
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1 }}>
-            {(
-              [
-                ['expense', 'Pengeluaran', 'var(--color-accent-coral-background-fill)', 'var(--color-status-error-text)'],
-                ['income', 'Pemasukan', 'var(--color-accent-green-background-fill)', 'var(--color-status-success-text)'],
-                ['transfer', 'Transfer', 'var(--color-accent-blue-background-fill)', 'var(--color-status-info-text)']
-              ] as const
-            ).map(([key, label, activeBg, activeFg]) => {
-              const active = type === key;
+          <Stack direction="row" flexWrap="wrap" gap={0.75}>
+            {[
+              ...activeTransactionTypes.map((t) => ({ key: t.key, label: t.name, color: t.color })),
+              { key: 'transfer', label: 'Transfer', color: '#2563EB' }
+            ].map((opt) => {
+              const active = type === opt.key;
               return (
                 <Box
-                  key={key}
+                  key={opt.key}
                   component="button"
                   type="button"
-                  onClick={() => handleTypeChange(key)}
+                  onClick={() => handleTypeChange(opt.key)}
                   sx={{
-                    height: 38,
+                    minHeight: 34,
+                    px: 1.5,
+                    py: 0.5,
                     borderRadius: '8px',
                     cursor: 'pointer',
-                    fontSize: '0.8125rem',
-                    fontWeight: 600,
-                    border: `1px solid ${active ? activeFg : 'var(--color-black-400)'}`,
-                    bgcolor: active ? activeBg : 'transparent',
-                    color: active ? activeFg : 'var(--color-text-secondary)',
+                    fontSize: '0.78rem',
+                    fontWeight: active ? 700 : 500,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 0.75,
+                    border: `1px solid ${active ? opt.color : 'var(--color-black-400)'}`,
+                    bgcolor: active ? opt.color : 'var(--color-black-200)',
+                    color: active ? '#FFFFFF' : 'var(--color-text-primary)',
                     transition: 'all .15s ease'
                   }}
                 >
-                  {label}
+                  <Box
+                    sx={{
+                      width: 7,
+                      height: 7,
+                      borderRadius: '50%',
+                      bgcolor: active ? '#FFFFFF' : opt.color,
+                      flexShrink: 0
+                    }}
+                  />
+                  {opt.label}
                 </Box>
               );
             })}
-          </Box>
+          </Stack>
         </Box>
 
         <Field

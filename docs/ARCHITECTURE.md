@@ -145,8 +145,10 @@ Semua route memakai `export const dynamic = 'force-dynamic';` agar tidak pernah 
 | `/api/auth/me` | `GET` | — | Memverifikasi cookie sesi & mengembalikan `{ authenticated, user }`. |
 | `/api/users` | `GET` / `POST` | Admin only | Daftar semua user (`GET`) dan tambah user baru dengan PIN 6 digit unik (`POST`). |
 | `/api/users/[id]` | `PATCH` / `DELETE` | Admin only | Edit nama/role/akses/badge/aktif/reset PIN (`PATCH`) atau hapus user (`DELETE`). |
-| `/api/master/categories` | `GET` / `POST` | `GET` auth, `POST` Admin | Ambil daftar kategori & sub-kategori (`GET`) atau tambah baru (`POST`). |
-| `/api/master/categories/[id]` | `PATCH` / `DELETE` | Admin only | Edit kategori + sub-kategori (sinkron otomatis ke transaksi lama) atau hapus/arsipkan (`DELETE`). |
+| `/api/master/types` | `GET` / `POST` | `GET` auth, `POST` Admin | Daftar & tambah **Master Jenis Transaksi** kustom (`name`, `direction: out\|in`, `includeInDailyAvg`, `isSaving`, `color`). Default ter-seed: `Pengeluaran`, `Bills / Tagihan Bulanan`, `Savings / Invest`, `Pemasukan`. |
+| `/api/master/types/[id]` | `PATCH` / `DELETE` | Admin only | Edit nama/perilaku/warna jenis (`PATCH`) atau hapus/arsipkan (`DELETE`, aman untuk histori transaksi & kategori). |
+| `/api/master/categories` | `GET` / `POST` | `GET` auth, `POST` Admin | Ambil daftar kategori & sub-kategori untuk seluruh jenis (`GET`) atau tambah baru (`POST`). |
+| `/api/master/categories/[id]` | `PATCH` / `DELETE` | Admin only | Edit kategori, sub-kategori, atau pindahkan ke jenis lain (sinkron otomatis ke transaksi lama), atau hapus/arsipkan (`DELETE`). |
 | `/api/master/wallets` | `GET` / `POST` | `GET` auth, `POST` Admin | Ambil master dompet (`GET`) atau tambah dompet baru beserta `initialBalance` (`POST`). |
 | `/api/master/wallets/[id]` | `PATCH` / `DELETE` | Admin only | Edit dompet (sinkron nama ke transaksi lama) atau hapus/arsipkan (`DELETE`). |
 | `/api/dashboard` | `GET` | Query: `month`, `rangeMode`, `startDate`, `endDate` | Endpoint agregasi utama (wajib login). Mengembalikan `currentUser`, `users`, `categories`, `wallets`, `walletBalances`, `transactions`, `monthTransactions`, `feedTransactions`, `budgetLimit`, `categoryLimits`, `prevMonthSummary`, `trend`, `recurring`, dan `goals`. |

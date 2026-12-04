@@ -7,7 +7,9 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
+import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import {
   ArrowCounterClockwise as IconReset,
@@ -21,6 +23,7 @@ import {
   DownloadSimple as IconDownload,
   Fire as IconFire,
   Funnel as IconFunnel,
+  PencilSimple as IconPencil,
   Repeat as IconRepeat,
   Sparkle as IconSparkle,
   Tag as IconTag,
@@ -36,12 +39,15 @@ import LippoTabs, { LippoTabPanel } from 'ui-component/extended/LippoTabs';
 import LippoAlert from 'ui-component/extended/LippoAlert';
 import EmptyState from 'ui-component/extended/EmptyState';
 import { LippoLinearProgress } from 'ui-component/extended/LippoProgress';
+import EditTransactionModal, { EditTransactionPayload } from 'components/paradisa/EditTransactionModal';
 import useConfig from 'hooks/useConfig';
 import { useTracker } from 'contexts/TrackerContext';
 import {
   RangeMode,
   StatusPillType,
   Transaction,
+  TransactionTypeItem,
+  canUserModifyTransaction,
   formatCompactRupiah,
   formatDateDisplay,
   formatRupiah,
@@ -141,6 +147,17 @@ interface AnalyticsInsight {
   text: string;
 }
 
+interface AnalyticsTypeBreakdown {
+  key: string;
+  name: string;
+  direction: 'out' | 'in';
+  includeInDailyAvg: boolean;
+  isSaving: boolean;
+  color: string;
+  amount: number;
+  count: number;
+}
+
 interface AnalyticsPayload {
   month: string;
   refMonth: string;
@@ -150,16 +167,24 @@ interface AnalyticsPayload {
   startDate: string;
   endDate: string;
   prevRange: { startDate: string; endDate: string } | null;
+  transactionTypes?: TransactionTypeItem[];
   members: AnalyticsMember[];
   selectedMembers: string[];
   summary: {
     income: number;
     expense: number;
+    operationalExpense: number;
+    billsTotal: number;
+    savingsTotal: number;
+    totalOutflow: number;
     transfer: number;
     balance: number;
     savingRate: number;
     txCount: number;
     expenseCount: number;
+    operationalCount: number;
+    billsCount: number;
+    savingsCount: number;
     incomeCount: number;
     elapsedDays: number;
     avgDailyExpense: number;
@@ -169,9 +194,23 @@ interface AnalyticsPayload {
   prevSummary: {
     income: number;
     expense: number;
+    operationalExpense?: number;
+    billsTotal?: number;
+    savingsTotal?: number;
     balance: number;
   };
-  trend: { month: string; income: number; expense: number; balance: number }[];
+  typeBreakdown?: AnalyticsTypeBreakdown[];
+  categoriesByType?: Record<string, AnalyticsCategoryRow[]>;
+  transactions?: Transaction[];
+  trend: {
+    month: string;
+    income: number;
+    expense: number;
+    operationalExpense?: number;
+    bills?: number;
+    savings?: number;
+    balance: number;
+  }[];
   sixMonths: string[];
   perUserTrend: { key: string; label: string; role: string; color: string; data: number[] }[];
   expenseCategories: AnalyticsCategoryRow[];
@@ -234,7 +273,9 @@ export default function AnalitikPage() {
     activeWallets,
     metrics,
     exporting,
-    exportExcel
+    exportExcel,
+    fetchDashboard,
+    notify
   } = useTracker();
 
   // Filter states (local to Analitik so user can freely slice multi-user & custom date ranges)
@@ -250,8 +291,10 @@ export default function AnalitikPage() {
 
   // UI view states
   const [activeTab, setActiveTab] = useState<AnalyticsTab>('overview');
-  const [donutType, setDonutType] = useState<'expense' | 'income'>('expense');
+  const [donutType, setDonutType] = useState<string>('expense');
   const [selectedCategory, setSelectedCategory] = useState<string>('');
+  const [selectedSubCategory, setSelectedSubCategory] = useState<string>('');
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
 
   // Server data states
   const [data, setData] = useState<AnalyticsPayload | null>(null);
@@ -423,21 +466,66 @@ export default function AnalitikPage() {
     return `${periodText} • ${memberText}`;
   }, [rangeMode, startDate, endDate, ctxMonth, ctxCycleRange, selectedMembers, data?.members]);
 
-  // Donut active dataset (Expense vs Income)
+  // Donut active dataset untuk SETIAP Jenis (Pengeluaran, Bills, Savings/Invest, Pemasukan, + custom Jenis!)
+  const availableDonutTypes = useMemo(() => {
+    if (data?.typeBreakdown && data.typeBreakdown.length > 0) {
+      return data.typeBreakdown;
+    }
+    return [
+      { key: 'expense', name: 'Pengeluaran', direction: 'out' as const, includeInDailyAvg: true, isSaving: false, color: '#F05A44', amount: data?.summary.operationalExpense ?? data?.summary.expense ?? 0, count: data?.summary.operationalCount ?? 0 },
+      { key: 'income', name: 'Pemasukan', direction: 'in' as const, includeInDailyAvg: false, isSaving: false, color: '#2E7D5B', amount: data?.summary.income ?? 0, count: data?.summary.incomeCount ?? 0 }
+    ];
+  }, [data]);
+
+  const activeDonutTypeObj = useMemo(
+    () => availableDonutTypes.find((t) => t.key === donutType) || availableDonutTypes[0],
+    [availableDonutTypes, donutType]
+  );
+
   const activeDonutList = useMemo(() => {
     if (!data) return [];
-    return donutType === 'expense' ? data.expenseCategories : data.incomeCategories;
+    if (data.categoriesByType && data.categoriesByType[donutType]) {
+      return data.categoriesByType[donutType];
+    }
+    return donutType === 'income' ? data.incomeCategories : data.expenseCategories;
   }, [data, donutType]);
 
   const activeDonutTotal = useMemo(() => {
-    if (!data) return 0;
-    return donutType === 'expense' ? data.summary.expense : data.summary.income;
-  }, [data, donutType]);
+    return activeDonutTypeObj?.amount ?? activeDonutList.reduce((acc, c) => acc + c.amount, 0);
+  }, [activeDonutTypeObj, activeDonutList]);
 
   const activeCategoryDetail = useMemo(() => {
     if (activeDonutList.length === 0) return null;
     return activeDonutList.find((c) => c.category === selectedCategory) || activeDonutList[0];
   }, [activeDonutList, selectedCategory]);
+
+  // Daftar transaksi detail untuk kategori & sub-kategori yang diklik (Drill-Down!)
+  const drilldownTransactions = useMemo(() => {
+    if (!data?.transactions || !activeCategoryDetail) return [];
+    return data.transactions.filter((tx) => {
+      if (tx.type !== donutType) return false;
+      if (tx.category !== activeCategoryDetail.category) return false;
+      if (selectedSubCategory) {
+        const txSub = tx.subCategory || 'Tanpa Sub-Kategori';
+        if (txSub !== selectedSubCategory) return false;
+      }
+      return true;
+    });
+  }, [data?.transactions, donutType, activeCategoryDetail, selectedSubCategory]);
+
+  const handleSaveEditTx = async (id: string, payload: EditTransactionPayload) => {
+    const res = await fetch(`/api/transactions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json?.error || 'Gagal memperbarui transaksi.');
+    notify('Transaksi diperbarui.', 'success');
+    setEditingTx(null);
+    setReloadNonce((n) => n + 1);
+    await fetchDashboard({}, true);
+  };
 
   // Peak weekday for badge highlight
   const peakWeekday = useMemo(() => {
@@ -447,7 +535,12 @@ export default function AnalitikPage() {
   }, [data?.weekdayPattern]);
 
   const incomeDelta = data ? calcDeltaPct(data.summary.income, data.prevSummary.income) : null;
-  const expenseDelta = data ? calcDeltaPct(data.summary.expense, data.prevSummary.expense) : null;
+  const expenseDelta = data
+    ? calcDeltaPct(
+        data.summary.operationalExpense ?? data.summary.expense,
+        data.prevSummary.operationalExpense ?? data.prevSummary.expense
+      )
+    : null;
   const savingRatePct = data ? Math.max(0, Math.min(100, data.summary.savingRate)) : 0;
 
   return (
@@ -904,7 +997,7 @@ export default function AnalitikPage() {
                     </Typography>
                   </Box>
 
-                  {/* Total Pengeluaran */}
+                  {/* Pengeluaran Operasional */}
                   <Box
                     sx={{
                       p: { xs: 1.5, sm: 2 },
@@ -916,7 +1009,7 @@ export default function AnalitikPage() {
                   >
                     <Stack direction="row" justifyContent="space-between" alignItems="center">
                       <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                        Total Pengeluaran
+                        Pengeluaran Operasional
                       </Typography>
                       <IconExpense size={15} color="var(--color-status-error-text)" />
                     </Stack>
@@ -930,10 +1023,10 @@ export default function AnalitikPage() {
                         wordBreak: 'break-word'
                       }}
                     >
-                      {formatRupiah(data.summary.expense)}
+                      {formatRupiah(data.summary.operationalExpense ?? data.summary.expense)}
                     </Typography>
                     <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', mt: 0.5 }}>
-                      {data.summary.expenseCount} tx
+                      {data.summary.operationalCount ?? data.summary.expenseCount} tx
                       {expenseDelta !== null && (
                         <>
                           {' • '}
@@ -955,7 +1048,7 @@ export default function AnalitikPage() {
                     </Typography>
                   </Box>
 
-                  {/* Rata-rata Harian & Per Transaksi */}
+                  {/* Rata-rata Harian Operasional (Exclude Bills & Savings) */}
                   <Box
                     sx={{
                       p: { xs: 1.5, sm: 2 },
@@ -966,7 +1059,7 @@ export default function AnalitikPage() {
                     }}
                   >
                     <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                      Rata-rata Keluar / Hari
+                      Rata-rata Operasional / Hari
                     </Typography>
                     <Typography
                       sx={{
@@ -981,10 +1074,75 @@ export default function AnalitikPage() {
                       {formatRupiah(data.summary.avgDailyExpense)}
                     </Typography>
                     <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', mt: 0.5 }}>
-                      {data.summary.elapsedDays} hari • Avg/tx: {formatCompactRupiah(data.summary.avgExpenseTx)}
+                      {data.summary.elapsedDays} hr • Exclude bills/saving • Avg/tx: {formatCompactRupiah(data.summary.avgExpenseTx)}
                     </Typography>
                   </Box>
                 </Box>
+
+                {/* Ringkasan per Jenis Transaksi (Dinamis) */}
+                {data.typeBreakdown && data.typeBreakdown.length > 0 && (
+                  <FormSection
+                    title="Ringkasan per Jenis Transaksi"
+                    subtitle="Alokasi arus dana per jenis (Pengeluaran Operasional, Bills / Tagihan, Savings / Invest, Pemasukan, dan jenis custom)"
+                  >
+                    <Box
+                      sx={{
+                        display: 'grid',
+                        gap: 1.25,
+                        gridTemplateColumns: {
+                          xs: 'repeat(2, minmax(0, 1fr))',
+                          md: `repeat(${Math.min(4, data.typeBreakdown.length)}, minmax(0, 1fr))`
+                        }
+                      }}
+                    >
+                      {data.typeBreakdown.map((tb) => (
+                        <Box
+                          key={tb.key}
+                          component="button"
+                          type="button"
+                          onClick={() => {
+                            setDonutType(tb.key);
+                            setSelectedCategory('');
+                            setSelectedSubCategory('');
+                            setActiveTab('categories');
+                          }}
+                          sx={{
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                            p: 1.5,
+                            borderRadius: '8px',
+                            bgcolor: 'var(--color-black-200)',
+                            border: '1px solid var(--color-black-400)',
+                            minWidth: 0,
+                            transition: 'border-color 0.15s ease',
+                            '&:hover': { borderColor: tb.color }
+                          }}
+                        >
+                          <Stack direction="row" spacing={0.75} alignItems="center">
+                            <Box sx={{ width: 9, height: 9, borderRadius: '50%', bgcolor: tb.color, flexShrink: 0 }} />
+                            <Typography noWrap sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-secondary)' }}>
+                              {tb.name}
+                            </Typography>
+                          </Stack>
+                          <Typography
+                            sx={{
+                              fontSize: { xs: '0.95rem', sm: '1.0625rem' },
+                              fontWeight: 700,
+                              color: 'var(--color-text-primary)',
+                              mt: 0.375,
+                              fontVariantNumeric: 'tabular-nums'
+                            }}
+                          >
+                            {formatRupiah(tb.amount)}
+                          </Typography>
+                          <Typography sx={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)' }}>
+                            {tb.count} tx • Lihat kategori →
+                          </Typography>
+                        </Box>
+                      ))}
+                    </Box>
+                  </FormSection>
+                )}
 
                 {/* Kesehatan Arus Kas & Kekayaan Bersih */}
                 <FormSection
@@ -1382,30 +1540,55 @@ export default function AnalitikPage() {
             {/* ==================== TAB 2: KATEGORI & POLA ==================== */}
             <LippoTabPanel tabsId="analitik-tabs" value="categories" activeValue={activeTab}>
               <FormStack>
-                {/* Donut Kategori & Sub-Kategori (Toggle Expense / Income) */}
+                {/* Donut Kategori, Sub-Kategori, & DRILL-DOWN Detail Transaksi */}
                 <FormSection
-                  title="Distribusi Kategori & Sub-Kategori"
-                  subtitle={`Total ${donutType === 'expense' ? 'pengeluaran' : 'pemasukan'}: ${formatRupiah(activeDonutTotal)} • Klik kategori untuk rincian sub-kategori`}
-                  actions={
-                    <Box sx={{ width: { xs: '100%', sm: 230 } }}>
-                      <LippoTabs
-                        id="donut-type-tabs"
-                        level="card"
-                        size="small"
-                        ariaLabel="Pilih jenis kategori"
-                        value={donutType}
-                        onChange={(v) => {
-                          setDonutType(v as 'expense' | 'income');
-                          setSelectedCategory('');
-                        }}
-                        items={[
-                          { value: 'expense', label: 'Pengeluaran' },
-                          { value: 'income', label: 'Pemasukan' }
-                        ]}
-                      />
-                    </Box>
-                  }
+                  title="Distribusi Kategori, Sub-Kategori & Detail Transaksi"
+                  subtitle={`Total ${activeDonutTypeObj?.name || donutType}: ${formatRupiah(activeDonutTotal)} • Klik kategori atau sub-kategori untuk melihat daftar transaksi rincinya`}
                 >
+                  {/* Pemilih Jenis Transaksi (Dinamis dari Master Jenis) */}
+                  <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mb: 2 }}>
+                    {availableDonutTypes.map((tb) => {
+                      const active = tb.key === donutType;
+                      return (
+                        <Chip
+                          key={tb.key}
+                          size="small"
+                          clickable
+                          onClick={() => {
+                            setDonutType(tb.key);
+                            setSelectedCategory('');
+                            setSelectedSubCategory('');
+                          }}
+                          icon={
+                            <Box
+                              sx={{
+                                width: 8,
+                                height: 8,
+                                borderRadius: '50%',
+                                bgcolor: active ? '#FFFFFF' : tb.color,
+                                ml: 1
+                              }}
+                            />
+                          }
+                          label={`${tb.name} (${formatCompactRupiah(tb.amount)})`}
+                          sx={{
+                            fontWeight: active ? 700 : 500,
+                            fontSize: '0.75rem',
+                            bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)',
+                            color: active ? '#FFFFFF' : 'var(--color-text-primary)',
+                            border: `1px solid ${active ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                            '&:hover': {
+                              bgcolor: active ? 'var(--color-mahogany-800)' : 'var(--color-black-300)'
+                            },
+                            '&:focus, &.Mui-focusVisible': {
+                              bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)'
+                            }
+                          }}
+                        />
+                      );
+                    })}
+                  </Stack>
+
                   {activeDonutList.length === 0 ? (
                     <EmptyState
                       headingLevel="h3"
@@ -1424,179 +1607,317 @@ export default function AnalitikPage() {
                           <IconChart size={28} />
                         </Box>
                       }
-                      title={`Belum ada ${donutType === 'expense' ? 'pengeluaran' : 'pemasukan'}`}
-                      description="Ubah filter periode atau user untuk melihat distribusi kategori."
+                      title={`Belum ada data ${activeDonutTypeObj?.name || donutType}`}
+                      description="Ubah filter periode, user, atau pilih jenis transaksi lainnya di atas."
                     />
                   ) : (
-                    <Box
-                      sx={{
-                        display: 'grid',
-                        gap: 2.5,
-                        gridTemplateColumns: { xs: '1fr', md: '250px 1fr' },
-                        alignItems: 'start'
-                      }}
-                    >
-                      <Box sx={{ display: 'grid', placeItems: 'center', minHeight: 220 }}>
-                        <Chart
-                          key={`donut-${mode}-${donutType}-${activeDonutTotal}-${activeDonutList.length}`}
-                          type="donut"
-                          width={230}
-                          height={230}
-                          series={activeDonutList.map((c) => c.amount)}
-                          options={{
-                            chart: {
-                              background: 'transparent',
-                              animations: { enabled: false },
-                              fontFamily: 'Inter, sans-serif'
-                            },
-                            theme: { mode: mode === ThemeMode.DARK ? 'dark' : 'light' },
-                            labels: activeDonutList.map((c) => c.category),
-                            colors: activeDonutList.map((c) => c.color),
-                            legend: { show: false },
-                            dataLabels: { enabled: false },
-                            stroke: { width: 2, colors: [chartTokens.surface] },
-                            tooltip: { y: { formatter: (val: number) => formatRupiah(val) } },
-                            plotOptions: {
-                              pie: {
-                                donut: {
-                                  size: '74%',
-                                  labels: {
-                                    show: true,
-                                    name: { show: true, fontSize: '12px', color: chartTokens.label, offsetY: -6 },
-                                    value: {
+                    <Stack spacing={2.5}>
+                      <Box
+                        sx={{
+                          display: 'grid',
+                          gap: 2.5,
+                          gridTemplateColumns: { xs: '1fr', md: '250px 1fr' },
+                          alignItems: 'start'
+                        }}
+                      >
+                        <Box sx={{ display: 'grid', placeItems: 'center', minHeight: 220 }}>
+                          <Chart
+                            key={`donut-${mode}-${donutType}-${activeDonutTotal}-${activeDonutList.length}`}
+                            type="donut"
+                            width={230}
+                            height={230}
+                            series={activeDonutList.map((c) => c.amount)}
+                            options={{
+                              chart: {
+                                background: 'transparent',
+                                animations: { enabled: false },
+                                fontFamily: 'Inter, sans-serif'
+                              },
+                              theme: { mode: mode === ThemeMode.DARK ? 'dark' : 'light' },
+                              labels: activeDonutList.map((c) => c.category),
+                              colors: activeDonutList.map((c) => c.color),
+                              legend: { show: false },
+                              dataLabels: { enabled: false },
+                              stroke: { width: 2, colors: [chartTokens.surface] },
+                              tooltip: { y: { formatter: (val: number) => formatRupiah(val) } },
+                              plotOptions: {
+                                pie: {
+                                  donut: {
+                                    size: '74%',
+                                    labels: {
                                       show: true,
-                                      fontSize: '15px',
-                                      fontWeight: 700,
-                                      offsetY: 4,
-                                      color: chartTokens.valueColor,
-                                      formatter: (val: string) => `Rp ${formatCompactRupiah(Number(val))}`
-                                    },
-                                    total: {
-                                      show: true,
-                                      label: donutType === 'expense' ? 'Total Keluar' : 'Total Masuk',
-                                      fontSize: '11px',
-                                      color: chartTokens.label,
-                                      formatter: () => `Rp ${formatCompactRupiah(activeDonutTotal)}`
+                                      name: { show: true, fontSize: '12px', color: chartTokens.label, offsetY: -6 },
+                                      value: {
+                                        show: true,
+                                        fontSize: '15px',
+                                        fontWeight: 700,
+                                        offsetY: 4,
+                                        color: chartTokens.valueColor,
+                                        formatter: (val: string) => `Rp ${formatCompactRupiah(Number(val))}`
+                                      },
+                                      total: {
+                                        show: true,
+                                        label: activeDonutTypeObj?.name || 'Total',
+                                        fontSize: '11px',
+                                        color: chartTokens.label,
+                                        formatter: () => `Rp ${formatCompactRupiah(activeDonutTotal)}`
+                                      }
                                     }
                                   }
                                 }
                               }
-                            }
-                          }}
-                        />
-                      </Box>
-
-                      <Stack spacing={1.5} sx={{ minWidth: 0 }}>
-                        <Box
-                          sx={{
-                            display: 'grid',
-                            gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' },
-                            gap: 1
-                          }}
-                        >
-                          {activeDonutList.map((item) => {
-                            const isSelected = activeCategoryDetail?.category === item.category;
-                            return (
-                              <Stack
-                                key={item.category}
-                                component="button"
-                                type="button"
-                                onClick={() => setSelectedCategory(item.category)}
-                                direction="row"
-                                spacing={1.25}
-                                alignItems="center"
-                                sx={{
-                                  textAlign: 'left',
-                                  cursor: 'pointer',
-                                  bgcolor: isSelected ? 'var(--color-mahogany-200)' : 'var(--color-black-200)',
-                                  border: `1px solid ${
-                                    isSelected ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'
-                                  }`,
-                                  borderRadius: '8px',
-                                  p: '10px 12px',
-                                  minWidth: 0
-                                }}
-                              >
-                                <Box
-                                  sx={{
-                                    width: 10,
-                                    height: 10,
-                                    borderRadius: '50%',
-                                    bgcolor: item.color,
-                                    flexShrink: 0
-                                  }}
-                                />
-                                <Box sx={{ minWidth: 0, flex: 1 }}>
-                                  <Stack direction="row" justifyContent="space-between" spacing={0.5}>
-                                    <Typography
-                                      noWrap
-                                      sx={{
-                                        fontSize: '0.8125rem',
-                                        fontWeight: 600,
-                                        color: 'var(--color-text-primary)'
-                                      }}
-                                    >
-                                      {item.category}
-                                    </Typography>
-                                    <Typography
-                                      sx={{
-                                        fontSize: '0.75rem',
-                                        fontWeight: 700,
-                                        color: 'var(--color-text-secondary)',
-                                        flexShrink: 0
-                                      }}
-                                    >
-                                      {item.pct}%
-                                    </Typography>
-                                  </Stack>
-                                  <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                                    {formatRupiah(item.amount)} • {item.count} tx
-                                  </Typography>
-                                </Box>
-                              </Stack>
-                            );
-                          })}
+                            }}
+                          />
                         </Box>
 
-                        {activeCategoryDetail && activeCategoryDetail.subList.length > 0 && (
+                        <Stack spacing={1.5} sx={{ minWidth: 0 }}>
                           <Box
                             sx={{
-                              p: 1.5,
-                              borderRadius: '8px',
-                              bgcolor: 'var(--color-black-200)',
-                              border: '1px solid var(--color-black-400)'
+                              display: 'grid',
+                              gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' },
+                              gap: 1
                             }}
                           >
-                            <Typography
+                            {activeDonutList.map((item) => {
+                              const isSelected = activeCategoryDetail?.category === item.category;
+                              return (
+                                <Stack
+                                  key={item.category}
+                                  component="button"
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedCategory(item.category);
+                                    setSelectedSubCategory('');
+                                  }}
+                                  direction="row"
+                                  spacing={1.25}
+                                  alignItems="center"
+                                  sx={{
+                                    textAlign: 'left',
+                                    cursor: 'pointer',
+                                    bgcolor: isSelected ? 'var(--color-mahogany-200)' : 'var(--color-black-200)',
+                                    border: `1px solid ${
+                                      isSelected ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'
+                                    }`,
+                                    borderRadius: '8px',
+                                    p: '10px 12px',
+                                    minWidth: 0
+                                  }}
+                                >
+                                  <Box
+                                    sx={{
+                                      width: 10,
+                                      height: 10,
+                                      borderRadius: '50%',
+                                      bgcolor: item.color,
+                                      flexShrink: 0
+                                    }}
+                                  />
+                                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                                    <Stack direction="row" justifyContent="space-between" spacing={0.5}>
+                                      <Typography
+                                        noWrap
+                                        sx={{
+                                          fontSize: '0.8125rem',
+                                          fontWeight: 600,
+                                          color: 'var(--color-text-primary)'
+                                        }}
+                                      >
+                                        {item.category}
+                                      </Typography>
+                                      <Typography
+                                        sx={{
+                                          fontSize: '0.75rem',
+                                          fontWeight: 700,
+                                          color: 'var(--color-text-secondary)',
+                                          flexShrink: 0
+                                        }}
+                                      >
+                                        {item.pct}%
+                                      </Typography>
+                                    </Stack>
+                                    <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                                      {formatRupiah(item.amount)} • {item.count} tx
+                                    </Typography>
+                                  </Box>
+                                </Stack>
+                              );
+                            })}
+                          </Box>
+
+                          {activeCategoryDetail && activeCategoryDetail.subList.length > 0 && (
+                            <Box
                               sx={{
-                                fontSize: '0.75rem',
-                                fontWeight: 600,
-                                color: 'var(--color-text-secondary)',
-                                mb: 1
+                                p: 1.5,
+                                borderRadius: '8px',
+                                bgcolor: 'var(--color-black-200)',
+                                border: '1px solid var(--color-black-400)'
                               }}
                             >
-                              Rincian Sub-Kategori: {activeCategoryDetail.category}
-                            </Typography>
-                            <Stack direction="row" flexWrap="wrap" gap={0.75}>
-                              {activeCategoryDetail.subList.map((s) => (
+                              <Typography
+                                sx={{
+                                  fontSize: '0.75rem',
+                                  fontWeight: 600,
+                                  color: 'var(--color-text-secondary)',
+                                  mb: 1
+                                }}
+                              >
+                                Rincian Sub-Kategori: {activeCategoryDetail.category} (klik untuk filter detail transaksi)
+                              </Typography>
+                              <Stack direction="row" flexWrap="wrap" gap={0.75}>
                                 <Chip
-                                  key={s.sub}
                                   size="small"
-                                  label={`${s.sub}: ${formatRupiah(s.amount)} (${s.pct}%)`}
+                                  clickable
+                                  label={`Semua (${activeCategoryDetail.count} tx)`}
+                                  onClick={() => setSelectedSubCategory('')}
                                   sx={{
-                                    bgcolor: 'var(--color-background-primary)',
-                                    border: '1px solid var(--color-black-400)',
-                                    color: 'var(--color-text-primary)',
+                                    bgcolor: !selectedSubCategory
+                                      ? 'var(--color-mahogany-700)'
+                                      : 'var(--color-background-primary)',
+                                    border: `1px solid ${!selectedSubCategory ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                                    color: !selectedSubCategory ? '#FFFFFF' : 'var(--color-text-primary)',
                                     fontSize: '0.75rem',
-                                    fontWeight: 500
+                                    fontWeight: !selectedSubCategory ? 700 : 500,
+                                    '&:focus, &.Mui-focusVisible': {
+                                      bgcolor: !selectedSubCategory
+                                        ? 'var(--color-mahogany-700)'
+                                        : 'var(--color-background-primary)'
+                                    }
                                   }}
                                 />
-                              ))}
+                                {activeCategoryDetail.subList.map((s) => {
+                                  const subActive = selectedSubCategory === s.sub;
+                                  return (
+                                    <Chip
+                                      key={s.sub}
+                                      size="small"
+                                      clickable
+                                      label={`${s.sub}: ${formatRupiah(s.amount)} (${s.pct}%)`}
+                                      onClick={() => setSelectedSubCategory(subActive ? '' : s.sub)}
+                                      sx={{
+                                        bgcolor: subActive
+                                          ? 'var(--color-mahogany-700)'
+                                          : 'var(--color-background-primary)',
+                                        border: `1px solid ${subActive ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                                        color: subActive ? '#FFFFFF' : 'var(--color-text-primary)',
+                                        fontSize: '0.75rem',
+                                        fontWeight: subActive ? 700 : 500,
+                                        '&:focus, &.Mui-focusVisible': {
+                                          bgcolor: subActive
+                                            ? 'var(--color-mahogany-700)'
+                                            : 'var(--color-background-primary)'
+                                        }
+                                      }}
+                                    />
+                                  );
+                                })}
+                              </Stack>
+                            </Box>
+                          )}
+                        </Stack>
+                      </Box>
+
+                      {/* DRILL-DOWN DAFTAR TRANSAKSI DETAIL PER KATEGORI / SUB-KATEGORI */}
+                      {activeCategoryDetail && (
+                        <Box
+                          sx={{
+                            p: { xs: 1.5, sm: 2 },
+                            borderRadius: '10px',
+                            bgcolor: 'var(--color-black-200)',
+                            border: '1px solid var(--color-black-400)'
+                          }}
+                        >
+                          <Stack
+                            direction={{ xs: 'column', sm: 'row' }}
+                            justifyContent="space-between"
+                            alignItems={{ xs: 'flex-start', sm: 'center' }}
+                            spacing={0.5}
+                            sx={{ mb: 1.5 }}
+                          >
+                            <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                              Detail Transaksi: {activeCategoryDetail.category}
+                              {selectedSubCategory ? ` › ${selectedSubCategory}` : ''}
+                            </Typography>
+                            <Typography sx={{ fontSize: '0.78rem', color: 'var(--color-text-secondary)' }}>
+                              {drilldownTransactions.length} transaksi • Total{' '}
+                              <strong style={{ color: 'var(--color-text-primary)' }}>
+                                {formatRupiah(drilldownTransactions.reduce((acc, tx) => acc + tx.amount, 0))}
+                              </strong>
+                            </Typography>
+                          </Stack>
+
+                          {drilldownTransactions.length === 0 ? (
+                            <Typography sx={{ fontSize: '0.8125rem', color: 'var(--color-text-secondary)' }}>
+                              Tidak ada transaksi pada filter ini.
+                            </Typography>
+                          ) : (
+                            <Stack spacing={1} sx={{ maxHeight: 380, overflowY: 'auto', pr: 0.25 }}>
+                              {drilldownTransactions.map((tx) => {
+                                const canEdit = canUserModifyTransaction(currentUser, tx);
+                                return (
+                                  <Stack
+                                    key={tx.id}
+                                    direction="row"
+                                    justifyContent="space-between"
+                                    alignItems="center"
+                                    spacing={1.25}
+                                    sx={{
+                                      p: 1.25,
+                                      borderRadius: '8px',
+                                      bgcolor: 'var(--color-background-primary)',
+                                      border: '1px solid var(--color-black-400)',
+                                      minWidth: 0
+                                    }}
+                                  >
+                                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                                      <Typography
+                                        noWrap
+                                        sx={{ fontSize: '0.84rem', fontWeight: 600, color: 'var(--color-text-primary)' }}
+                                      >
+                                        {tx.note || tx.subCategory || tx.category}
+                                      </Typography>
+                                      <Typography noWrap sx={{ fontSize: '0.74rem', color: 'var(--color-text-secondary)' }}>
+                                        {formatDateDisplay(tx.date)}
+                                        {tx.subCategory ? ` • ${tx.subCategory}` : ''} • {tx.createdBy || tx.role} • {tx.wallet}
+                                        {tx.tag ? ` • #${tx.tag}` : ''}
+                                      </Typography>
+                                    </Box>
+                                    <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
+                                      <Typography
+                                        sx={{
+                                          fontSize: '0.85rem',
+                                          fontWeight: 700,
+                                          fontVariantNumeric: 'tabular-nums',
+                                          color:
+                                            activeDonutTypeObj?.direction === 'in'
+                                              ? 'var(--color-status-success-text)'
+                                              : activeDonutTypeObj?.isSaving
+                                                ? 'var(--color-status-info-text)'
+                                                : 'var(--color-status-error-text)'
+                                        }}
+                                      >
+                                        {formatRupiah(tx.amount)}
+                                      </Typography>
+                                      {canEdit && (
+                                        <Tooltip title="Edit / pindahkan jenis transaksi">
+                                          <IconButton
+                                            size="small"
+                                            onClick={() => setEditingTx(tx)}
+                                            sx={{ p: 0.5, color: 'var(--color-text-secondary)' }}
+                                          >
+                                            <IconPencil size={15} />
+                                          </IconButton>
+                                        </Tooltip>
+                                      )}
+                                    </Stack>
+                                  </Stack>
+                                );
+                              })}
                             </Stack>
-                          </Box>
-                        )}
-                      </Stack>
-                    </Box>
+                          )}
+                        </Box>
+                      )}
+                    </Stack>
                   )}
                 </FormSection>
 
@@ -2400,6 +2721,12 @@ export default function AnalitikPage() {
           </>
         ) : null}
       </FormStack>
+
+      <EditTransactionModal
+        transaction={editingTx}
+        onSave={handleSaveEditTx}
+        onClose={() => setEditingTx(null)}
+      />
     </>
   );
 }

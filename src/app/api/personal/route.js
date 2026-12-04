@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
 import { requireAuth, serializeUser } from '@/lib/auth';
 import {
+  buildTypeMap,
   getCycleDateRange,
   getCycleMonthForDate,
-  normalizeCycleStartDay
+  normalizeCycleStartDay,
+  resolveTxTypeInfo
 } from '@/lib/constants';
 import {
   buildMemberResolver,
@@ -14,7 +16,8 @@ import {
 import {
   mapTransaction,
   serializeDebt,
-  serializeGoal
+  serializeGoal,
+  serializeTransactionType
 } from '@/lib/serializers';
 
 export const dynamic = 'force-dynamic';
@@ -55,22 +58,24 @@ export async function GET(request) {
 
     const periodFilter = rangeMode === 'all' ? {} : { date: { $gte: startDate, $lte: endDate } };
 
-    const [periodDocs, allTxMetaDocs, userDocs, goalDocs, debtDocs, recurringDocs] = await Promise.all([
+    const [periodDocs, allTxMetaDocs, userDocs, typeDocs, goalDocs, debtDocs, recurringDocs] = await Promise.all([
       db.collection('transactions').find(periodFilter).sort({ date: -1, createdAt: -1 }).toArray(),
       db
         .collection('transactions')
         .find({}, { projection: { date: 1, role: 1, userId: 1, createdBy: 1, wallet: 1, type: 1 } })
         .toArray(),
       db.collection('users').find({}).sort({ isAdmin: -1, createdAt: 1 }).toArray(),
+      db.collection('transaction_types').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
       db.collection('goals').find({}).toArray(),
       db.collection('debts').find({}).toArray(),
       db.collection('recurring').find({}).toArray()
     ]);
 
     const users = userDocs.map(serializeUser);
+    const transactionTypes = typeDocs.map(serializeTransactionType);
+    const typeMap = buildTypeMap(transactionTypes);
     const { resolveRecordMember, membersMap } = buildMemberResolver(users);
 
-    // Index all historical members & compute all-time metadata
     const allTimeStats = new Map();
     const ensureAllTime = (m) => {
       if (!allTimeStats.has(m.key)) {
@@ -136,76 +141,77 @@ export async function GET(request) {
       st.recurringCount += 1;
     });
 
-    // Period stats per member
     const periodStats = new Map();
-    Array.from(membersMap.values()).forEach((m) => {
-      periodStats.set(m.key, {
-        income: 0,
-        expense: 0,
-        transfer: 0,
-        txCount: 0,
-        expenseCount: 0,
-        incomeCount: 0,
-        catExp: {}
-      });
+    const blankPeriod = () => ({
+      income: 0,
+      expense: 0,
+      operationalExpense: 0,
+      bills: 0,
+      savings: 0,
+      transfer: 0,
+      txCount: 0,
+      expenseCount: 0,
+      incomeCount: 0,
+      catExp: {}
     });
+    Array.from(membersMap.values()).forEach((m) => periodStats.set(m.key, blankPeriod()));
 
     let totalIncome = 0;
     let totalExpense = 0;
+    let totalOperational = 0;
+    let totalBills = 0;
+    let totalSavings = 0;
     let totalTxCount = 0;
 
     periodDocs.forEach((doc) => {
       const tx = mapTransaction(doc, month);
       const m = resolveRecordMember(tx);
-      if (!periodStats.has(m.key)) {
-        periodStats.set(m.key, {
-          income: 0,
-          expense: 0,
-          transfer: 0,
-          txCount: 0,
-          expenseCount: 0,
-          incomeCount: 0,
-          catExp: {}
-        });
-      }
+      const tInfo = resolveTxTypeInfo(tx.type, typeMap);
+      if (!periodStats.has(m.key)) periodStats.set(m.key, blankPeriod());
       const ps = periodStats.get(m.key);
       ps.txCount += 1;
       totalTxCount += 1;
-      if (tx.type === 'income') {
+
+      if (tInfo.isTransfer) {
+        ps.transfer += tx.amount;
+      } else if (tInfo.direction === 'in') {
         ps.income += tx.amount;
         ps.incomeCount += 1;
         totalIncome += tx.amount;
-      } else if (tx.type === 'transfer') {
-        ps.transfer += tx.amount;
+      } else if (tInfo.isSaving) {
+        ps.savings += tx.amount;
+        totalSavings += tx.amount;
       } else {
         ps.expense += tx.amount;
         ps.expenseCount += 1;
         ps.catExp[tx.category] = (ps.catExp[tx.category] || 0) + tx.amount;
         totalExpense += tx.amount;
+        if (tInfo.includeInDailyAvg) {
+          ps.operationalExpense += tx.amount;
+          totalOperational += tx.amount;
+        } else {
+          ps.bills += tx.amount;
+          totalBills += tx.amount;
+        }
       }
     });
 
     const people = Array.from(membersMap.values())
       .map((m) => {
-        const ps = periodStats.get(m.key) || {
-          income: 0,
-          expense: 0,
-          transfer: 0,
-          txCount: 0,
-          expenseCount: 0,
-          incomeCount: 0,
-          catExp: {}
-        };
+        const ps = periodStats.get(m.key) || blankPeriod();
         const at = ensureAllTime(m);
         const topCatEntry = Object.entries(ps.catExp).sort((a, b) => b[1] - a[1])[0];
         const topWalletEntry = Object.entries(at.walletCounts).sort((a, b) => b[1] - a[1])[0];
-        const balance = ps.income - ps.expense;
-        const savingRate = ps.income > 0 ? Math.round((balance / ps.income) * 100) : 0;
+        const balance = ps.income - (ps.expense + ps.savings);
+        const savingRate = ps.income > 0 ? Math.round(((ps.income - ps.expense) / ps.income) * 100) : 0;
 
         return {
           ...m,
           income: ps.income,
           expense: ps.expense,
+          operationalExpense: ps.operationalExpense,
+          bills: ps.bills,
+          savings: ps.savings,
           transfer: ps.transfer,
           balance,
           savingRate,
@@ -229,7 +235,7 @@ export async function GET(request) {
         };
       })
       .sort((a, b) => {
-        if (b.expense !== a.expense) return b.expense - a.expense;
+        if (b.expense + b.savings !== a.expense + a.savings) return b.expense + b.savings - (a.expense + a.savings);
         if (b.totalTxAllTime !== a.totalTxAllTime) return b.totalTxAllTime - a.totalTxAllTime;
         return a.label.localeCompare(b.label);
       });
@@ -245,7 +251,10 @@ export async function GET(request) {
         peopleCount: people.length,
         totalIncome,
         totalExpense,
-        totalBalance: totalIncome - totalExpense,
+        totalOperational,
+        totalBills,
+        totalSavings,
+        totalBalance: totalIncome - (totalExpense + totalSavings),
         totalTxCount
       },
       people

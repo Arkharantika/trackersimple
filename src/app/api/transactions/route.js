@@ -46,7 +46,7 @@ export async function GET(request) {
       if (scope === 'period' && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
         andClauses.push({ date: { $gte: startDate, $lte: endDate } });
       }
-      if (type && type !== 'all' && ['expense', 'income', 'transfer'].includes(type)) {
+      if (type && type !== 'all') {
         andClauses.push({ type });
       }
       if (role && role !== 'all') {
@@ -131,8 +131,14 @@ export async function POST(request) {
     if (errorResponse) return errorResponse;
 
     const body = await request.json();
-    const rawType = String(body.type || 'expense');
-    const type = rawType === 'income' || rawType === 'transfer' ? rawType : 'expense';
+    const rawType = String(body.type || 'expense').trim();
+    let type = 'expense';
+    if (rawType === 'transfer') {
+      type = 'transfer';
+    } else {
+      const typeDoc = await db.collection('transaction_types').findOne({ key: rawType });
+      type = typeDoc ? typeDoc.key : rawType === 'income' ? 'income' : 'expense';
+    }
     const amount = Math.round(Number(body.amount) || 0);
     const category =
       type === 'transfer'

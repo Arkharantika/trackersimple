@@ -2,11 +2,28 @@ import {
   CAT_COLORS,
   SAVING_CATEGORIES,
   TRANSFER_CATEGORY,
+  buildTypeMap,
   normalizeRole,
-  normalizeWallet
+  normalizeWallet,
+  resolveTxTypeInfo
 } from '@/lib/constants';
 
 export const VALID_WALLET_TYPES = ['cash', 'bank', 'ewallet', 'credit', 'other'];
+
+export function serializeTransactionType(doc) {
+  const direction = doc.direction === 'in' ? 'in' : 'out';
+  return {
+    id: doc._id.toString(),
+    key: String(doc.key || 'expense').trim() || 'expense',
+    name: String(doc.name || 'Pengeluaran').trim(),
+    direction,
+    includeInDailyAvg: direction === 'in' ? false : Boolean(doc.includeInDailyAvg),
+    isSaving: direction === 'in' ? false : Boolean(doc.isSaving),
+    color: String(doc.color || CAT_COLORS[0]),
+    sortOrder: Number(doc.sortOrder) || 0,
+    active: doc.active !== false
+  };
+}
 
 export function cleanSubCategories(raw) {
   if (!Array.isArray(raw)) return [];
@@ -26,7 +43,7 @@ export function cleanSubCategories(raw) {
 export function serializeCategory(doc) {
   return {
     id: doc._id.toString(),
-    type: doc.type === 'income' ? 'income' : 'expense',
+    type: String(doc.type || 'expense').trim() || 'expense',
     name: String(doc.name || ''),
     color: String(doc.color || CAT_COLORS[0]),
     subCategories: Array.isArray(doc.subCategories) ? doc.subCategories.filter(Boolean) : [],
@@ -108,8 +125,7 @@ export function serializeDebt(doc) {
 
 export function mapTransaction(doc, fallbackMonth = '') {
   const role = normalizeRole(doc.role || doc.createdBy, 'Anggota');
-  const rawType = String(doc.type || 'expense');
-  const type = rawType === 'income' || rawType === 'transfer' ? rawType : 'expense';
+  const type = String(doc.type || 'expense').trim() || 'expense';
   return {
     id: doc._id.toString(),
     date: doc.date || '',
@@ -130,7 +146,8 @@ export function mapTransaction(doc, fallbackMonth = '') {
   };
 }
 
-export function computeWalletBalances(walletDocs, aggRows) {
+export function computeWalletBalances(walletDocs, aggRows, transactionTypes = []) {
+  const typeMap = buildTypeMap(transactionTypes);
   const map = new Map();
   walletDocs.forEach((w) => {
     map.set(w.name, {
@@ -167,18 +184,18 @@ export function computeWalletBalances(walletDocs, aggRows) {
   };
 
   aggRows.forEach((row) => {
-    const type = row._id?.type;
+    const info = resolveTxTypeInfo(row._id?.type, typeMap);
     const wName = normalizeWallet(row._id?.wallet);
     const toName = row._id?.toWallet ? normalizeWallet(row._id.toWallet) : '';
     const total = Math.round(Number(row.total) || 0);
     const src = ensureEntry(wName);
 
-    if (type === 'income' && src) {
-      src.totalIncome += total;
-    } else if (type === 'transfer') {
+    if (info.isTransfer) {
       if (src) src.transferOut += total;
       const dst = ensureEntry(toName);
       if (dst) dst.transferIn += total;
+    } else if (info.direction === 'in' && src) {
+      src.totalIncome += total;
     } else if (src) {
       src.totalExpense += total;
     }

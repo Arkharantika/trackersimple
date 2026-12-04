@@ -121,8 +121,8 @@ Jika Anda memodifikasi halaman atau API, pastikan seluruh fitur berikut tetap be
    - Setiap user memiliki PIN 6 digit unik (disimpan terenkripsi dengan `scrypt` + `pinLookup` HMAC unik).
    - Admin dapat menambah, mengedit role/warna badge, mereset PIN, menonaktifkan, dan menghapus user.
    - Member dapat melihat semua transaksi keluarga, namun edit/hapus dibatasi pada transaksinya sendiri (Admin bebas semua).
-2. **Master Data (`/master-data`, khusus Admin)**:
-   - Kelola **Kategori Pengeluaran**, **Kategori Pemasukan**, **Sub-Kategori** (opsional per kategori), serta **Dompet / Sumber Dana** (dengan saldo awal).
+2. **Master Data Fleksibel (`/master-data`, khusus Admin)**:
+   - Kelola **Jenis Transaksi kustom** (`/api/master/types`: default *Pengeluaran*, *Bills / Tagihan Bulanan*, *Savings / Invest*, *Pemasukan*, dan bebas tambah/edit/hapus jenis sendiri seperti *Financial Goals*, atur apakah masuk *Rata-rata Operasional/Hari* atau dihitung sebagai *Savings*), **Kategori & Sub-Kategori** per jenis (bisa pindah jenis & otomatis menyelaraskan transaksi lama), serta **Dompet / Sumber Dana**.
    - Rename kategori/dompet otomatis menyelaraskan data transaksi lama; hapus data yang sudah terpakai otomatis diarsipkan (`active: false`) agar histori aman.
 3. **Transfer Antar Dompet & Saldo Aktual Dompet**:
    - Mendukung tipe transaksi `'transfer'` (`wallet` → `toWallet`), tidak menggelembungkan pemasukan/pengeluaran, dan menghitung saldo aktual kumulatif tiap dompet secara real-time.

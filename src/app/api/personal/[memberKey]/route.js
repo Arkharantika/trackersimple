@@ -2,12 +2,14 @@ import { NextResponse } from 'next/server';
 import { requireAuth, serializeUser } from '@/lib/auth';
 import {
   CAT_COLORS,
+  buildTypeMap,
   countDaysInclusive,
   getCycleDateRange,
   getCycleMonthForDate,
   normalizeCycleStartDay,
   normalizeRole,
   normalizeWallet,
+  resolveTxTypeInfo,
   shiftDateDays,
   shiftMonth
 } from '@/lib/constants';
@@ -23,6 +25,7 @@ import {
   serializeCategory,
   serializeDebt,
   serializeGoal,
+  serializeTransactionType,
   serializeWallet
 } from '@/lib/serializers';
 
@@ -98,6 +101,7 @@ export async function GET(request, { params }) {
       trendDocs,
       allTxMetaDocs,
       userDocs,
+      typeDocs,
       catDocs,
       walletDocs,
       goalDocs,
@@ -120,6 +124,7 @@ export async function GET(request, { params }) {
         .find({}, { projection: { date: 1, role: 1, userId: 1, createdBy: 1, wallet: 1, type: 1, amount: 1 } })
         .toArray(),
       db.collection('users').find({}).sort({ isAdmin: -1, createdAt: 1 }).toArray(),
+      db.collection('transaction_types').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
       db.collection('categories').find({}).sort({ type: 1, sortOrder: 1, name: 1 }).toArray(),
       db.collection('wallets').find({}).sort({ sortOrder: 1, name: 1 }).toArray(),
       db.collection('goals').find({}).sort({ createdAt: -1 }).toArray(),
@@ -128,11 +133,12 @@ export async function GET(request, { params }) {
     ]);
 
     const users = userDocs.map(serializeUser);
+    const transactionTypes = typeDocs.map(serializeTransactionType);
+    const typeMap = buildTypeMap(transactionTypes);
     const categories = catDocs.map(serializeCategory);
     const wallets = walletDocs.map(serializeWallet);
     const { resolveRecordMember, findMemberByParam, membersMap } = buildMemberResolver(users);
 
-    // Ensure every historical role/member is indexed before looking up target
     allTxMetaDocs.forEach((doc) => {
       resolveRecordMember({
         userId: String(doc.userId || ''),
@@ -154,10 +160,10 @@ export async function GET(request, { params }) {
       return NextResponse.json({ error: 'Data person/user tidak ditemukan.' }, { status: 404 });
     }
 
-    // All-time stats strictly for targetMember
     let totalTxAllTime = 0;
     let totalIncomeAllTime = 0;
     let totalExpenseAllTime = 0;
+    let totalSavingsAllTime = 0;
     let firstTxDate = '';
     let lastTxDate = '';
     const allTimeWalletCounts = {};
@@ -169,9 +175,11 @@ export async function GET(request, { params }) {
       });
       if (m.key !== targetMember.key) return;
       totalTxAllTime += 1;
+      const tInfo = resolveTxTypeInfo(doc.type, typeMap);
       const amt = Math.round(Number(doc.amount) || 0);
-      if (doc.type === 'income') totalIncomeAllTime += amt;
-      else if (doc.type !== 'transfer') totalExpenseAllTime += amt;
+      if (tInfo.direction === 'in') totalIncomeAllTime += amt;
+      else if (tInfo.isSaving) totalSavingsAllTime += amt;
+      else if (!tInfo.isTransfer) totalExpenseAllTime += amt;
       const d = String(doc.date || '');
       if (d) {
         if (!firstTxDate || d < firstTxDate) firstTxDate = d;
@@ -184,39 +192,64 @@ export async function GET(request, { params }) {
 
     const favWalletEntry = Object.entries(allTimeWalletCounts).sort((a, b) => b[1] - a[1])[0];
 
-    // Period transactions strictly for targetMember
     const personTxs = [];
     let familyPeriodExpense = 0;
     periodDocs.forEach((doc) => {
       const tx = mapTransaction(doc, month);
-      if (tx.type === 'expense') familyPeriodExpense += tx.amount;
+      const tInfo = resolveTxTypeInfo(tx.type, typeMap);
+      if (!tInfo.isTransfer && tInfo.direction === 'out' && !tInfo.isSaving) {
+        familyPeriodExpense += tx.amount;
+      }
       const m = resolveRecordMember(tx);
       if (m.key === targetMember.key) {
         personTxs.push(tx);
       }
     });
 
-    // Previous period summary for targetMember
     let prevIncome = 0;
-    let prevExpense = 0;
+    let prevOperational = 0;
+    let prevBills = 0;
+    let prevSavings = 0;
     prevDocs.forEach((doc) => {
       const tx = mapTransaction(doc, month);
       const m = resolveRecordMember(tx);
       if (m.key !== targetMember.key) return;
-      if (tx.type === 'income') prevIncome += tx.amount;
-      else if (tx.type === 'expense') prevExpense += tx.amount;
+      const tInfo = resolveTxTypeInfo(tx.type, typeMap);
+      if (tInfo.isTransfer) return;
+      if (tInfo.direction === 'in') prevIncome += tx.amount;
+      else if (tInfo.isSaving) prevSavings += tx.amount;
+      else if (tInfo.includeInDailyAvg) prevOperational += tx.amount;
+      else prevBills += tx.amount;
     });
 
-    // Compute period analytics for targetMember
     let income = 0;
-    let expense = 0;
+    let operationalExpense = 0;
+    let billsTotal = 0;
+    let savingsTotal = 0;
     let transfer = 0;
-    let expenseCount = 0;
+    let operationalCount = 0;
+    let billsCount = 0;
+    let savingsCount = 0;
     let incomeCount = 0;
     let maxExpenseTx = null;
 
-    const expenseCatMap = {};
-    const incomeCatMap = {};
+    const typeSummaryMap = new Map();
+    transactionTypes
+      .filter((t) => t.active !== false)
+      .forEach((t) => {
+        typeSummaryMap.set(t.key, {
+          key: t.key,
+          name: t.name,
+          direction: t.direction,
+          includeInDailyAvg: t.includeInDailyAvg,
+          isSaving: t.isSaving,
+          color: t.color,
+          amount: 0,
+          count: 0
+        });
+      });
+
+    const catByTypeRaw = {};
     const dailyMap = {};
     const weekdayTotals = [0, 0, 0, 0, 0, 0, 0];
     const weekdayDates = Array.from({ length: 7 }, () => new Set());
@@ -231,8 +264,37 @@ export async function GET(request, { params }) {
     });
 
     personTxs.forEach((tx) => {
+      const tInfo = resolveTxTypeInfo(tx.type, typeMap);
+
+      if (!tInfo.isTransfer) {
+        if (!typeSummaryMap.has(tInfo.key)) {
+          typeSummaryMap.set(tInfo.key, {
+            key: tInfo.key,
+            name: tInfo.name,
+            direction: tInfo.direction,
+            includeInDailyAvg: tInfo.includeInDailyAvg,
+            isSaving: tInfo.isSaving,
+            color: tInfo.color,
+            amount: 0,
+            count: 0
+          });
+        }
+        typeSummaryMap.get(tInfo.key).amount += tx.amount;
+        typeSummaryMap.get(tInfo.key).count += 1;
+
+        if (!catByTypeRaw[tInfo.key]) catByTypeRaw[tInfo.key] = {};
+        if (!catByTypeRaw[tInfo.key][tx.category]) {
+          catByTypeRaw[tInfo.key][tx.category] = { amount: 0, count: 0, subs: {} };
+        }
+        catByTypeRaw[tInfo.key][tx.category].amount += tx.amount;
+        catByTypeRaw[tInfo.key][tx.category].count += 1;
+        const subKey = tx.subCategory || 'Tanpa Sub-Kategori';
+        catByTypeRaw[tInfo.key][tx.category].subs[subKey] =
+          (catByTypeRaw[tInfo.key][tx.category].subs[subKey] || 0) + tx.amount;
+      }
+
       if (tx.date && !dailyMap[tx.date]) {
-        dailyMap[tx.date] = { date: tx.date, income: 0, expense: 0 };
+        dailyMap[tx.date] = { date: tx.date, income: 0, expense: 0, operationalExpense: 0, bills: 0, savings: 0 };
       }
 
       if (!walletMap[tx.wallet]) {
@@ -249,51 +311,53 @@ export async function GET(request, { params }) {
 
       if (tx.tag) {
         const tk = tx.tag.toLowerCase();
-        if (!tagMap[tk]) tagMap[tk] = { tag: tx.tag, expense: 0, income: 0, count: 0 };
+        if (!tagMap[tk]) tagMap[tk] = { tag: tx.tag, expense: 0, savings: 0, income: 0, count: 0 };
         tagMap[tk].count += 1;
-        if (tx.type === 'expense') tagMap[tk].expense += tx.amount;
-        else if (tx.type === 'income') tagMap[tk].income += tx.amount;
+        if (tInfo.direction === 'in') tagMap[tk].income += tx.amount;
+        else if (tInfo.isSaving) tagMap[tk].savings += tx.amount;
+        else if (!tInfo.isTransfer) tagMap[tk].expense += tx.amount;
       }
 
-      if (tx.type === 'income') {
+      if (tInfo.isTransfer) {
+        transfer += tx.amount;
+        walletMap[tx.wallet].transferOut += tx.amount;
+      } else if (tInfo.direction === 'in') {
         income += tx.amount;
         incomeCount += 1;
         walletMap[tx.wallet].income += tx.amount;
         if (tx.date) dailyMap[tx.date].income += tx.amount;
-
-        if (!incomeCatMap[tx.category]) incomeCatMap[tx.category] = { amount: 0, count: 0, subs: {} };
-        incomeCatMap[tx.category].amount += tx.amount;
-        incomeCatMap[tx.category].count += 1;
-        const subKey = tx.subCategory || 'Tanpa Sub-Kategori';
-        incomeCatMap[tx.category].subs[subKey] = (incomeCatMap[tx.category].subs[subKey] || 0) + tx.amount;
-      } else if (tx.type === 'transfer') {
-        transfer += tx.amount;
-        walletMap[tx.wallet].transferOut += tx.amount;
-      } else {
-        expense += tx.amount;
-        expenseCount += 1;
+      } else if (tInfo.isSaving) {
+        savingsTotal += tx.amount;
+        savingsCount += 1;
         walletMap[tx.wallet].expense += tx.amount;
-        if (!maxExpenseTx || tx.amount > maxExpenseTx.amount) maxExpenseTx = tx;
-
-        if (tx.date) {
-          dailyMap[tx.date].expense += tx.amount;
-          const dow = getDayOfWeek(tx.date);
-          weekdayTotals[dow] += tx.amount;
-          weekdayDates[dow].add(tx.date);
-        }
-
-        if (!expenseCatMap[tx.category]) expenseCatMap[tx.category] = { amount: 0, count: 0, subs: {} };
-        expenseCatMap[tx.category].amount += tx.amount;
-        expenseCatMap[tx.category].count += 1;
-        const subKey = tx.subCategory || 'Tanpa Sub-Kategori';
-        expenseCatMap[tx.category].subs[subKey] = (expenseCatMap[tx.category].subs[subKey] || 0) + tx.amount;
-
-        const labelNote = (tx.note || tx.subCategory || tx.category).trim();
-        if (labelNote) {
-          const nk = labelNote.toLowerCase();
-          if (!noteMap[nk]) noteMap[nk] = { label: labelNote, category: tx.category, count: 0, total: 0 };
-          noteMap[nk].count += 1;
-          noteMap[nk].total += tx.amount;
+        if (tx.date) dailyMap[tx.date].savings += tx.amount;
+      } else {
+        walletMap[tx.wallet].expense += tx.amount;
+        if (tInfo.includeInDailyAvg) {
+          operationalExpense += tx.amount;
+          operationalCount += 1;
+          if (!maxExpenseTx || tx.amount > maxExpenseTx.amount) maxExpenseTx = tx;
+          if (tx.date) {
+            dailyMap[tx.date].operationalExpense += tx.amount;
+            dailyMap[tx.date].expense += tx.amount;
+            const dow = getDayOfWeek(tx.date);
+            weekdayTotals[dow] += tx.amount;
+            weekdayDates[dow].add(tx.date);
+          }
+          const labelNote = (tx.note || tx.subCategory || tx.category).trim();
+          if (labelNote) {
+            const nk = labelNote.toLowerCase();
+            if (!noteMap[nk]) noteMap[nk] = { label: labelNote, category: tx.category, count: 0, total: 0 };
+            noteMap[nk].count += 1;
+            noteMap[nk].total += tx.amount;
+          }
+        } else {
+          billsTotal += tx.amount;
+          billsCount += 1;
+          if (tx.date) {
+            dailyMap[tx.date].bills += tx.amount;
+            dailyMap[tx.date].expense += tx.amount;
+          }
         }
       }
     });
@@ -311,41 +375,48 @@ export async function GET(request, { params }) {
       elapsedDays = dates.length >= 2 ? countDaysInclusive(dates[0], dates[dates.length - 1]) : 1;
     }
 
-    const balance = income - expense;
-    const savingRate = income > 0 ? Math.round((balance / income) * 100) : 0;
-    const avgDailyExpense = Math.round(expense / Math.max(1, elapsedDays));
-    const avgExpenseTx = expenseCount > 0 ? Math.round(expense / expenseCount) : 0;
+    const expense = operationalExpense + billsTotal;
+    const totalOutflow = expense + savingsTotal;
+    const balance = income - totalOutflow;
+    const savingRate = income > 0 ? Math.round(((income - expense) / income) * 100) : 0;
+    const avgDailyExpense = Math.round(operationalExpense / Math.max(1, elapsedDays));
+    const avgExpenseTx = operationalCount > 0 ? Math.round(operationalExpense / operationalCount) : 0;
     const familyExpenseSharePct = familyPeriodExpense > 0 ? Math.round((expense / familyPeriodExpense) * 100) : 0;
 
-    // 6-cycle trend strictly for targetMember
     const trendMap = {};
     sixMonths.forEach((ms) => {
-      trendMap[ms] = { month: ms, income: 0, expense: 0, balance: 0 };
+      trendMap[ms] = { month: ms, income: 0, expense: 0, operationalExpense: 0, bills: 0, savings: 0, balance: 0 };
     });
     trendDocs.forEach((doc) => {
       const tx = mapTransaction(doc, refMonth);
-      if (tx.type === 'transfer') return;
+      const tInfo = resolveTxTypeInfo(tx.type, typeMap);
+      if (tInfo.isTransfer) return;
       const m = resolveRecordMember(tx);
       if (m.key !== targetMember.key) return;
       const cMonth = getCycleMonthForDate(tx.date, cycleStartDay);
       if (!trendMap[cMonth]) return;
-      if (tx.type === 'income') trendMap[cMonth].income += tx.amount;
-      else trendMap[cMonth].expense += tx.amount;
+      if (tInfo.direction === 'in') trendMap[cMonth].income += tx.amount;
+      else if (tInfo.isSaving) trendMap[cMonth].savings += tx.amount;
+      else {
+        trendMap[cMonth].expense += tx.amount;
+        if (tInfo.includeInDailyAvg) trendMap[cMonth].operationalExpense += tx.amount;
+        else trendMap[cMonth].bills += tx.amount;
+      }
     });
     const trend = sixMonths.map((ms) => {
       const item = trendMap[ms];
-      item.balance = item.income - item.expense;
+      item.balance = item.income - (item.expense + item.savings);
       return item;
     });
 
-    const formatCatList = (rawMap, total, type) =>
-      Object.entries(rawMap)
+    const formatCatList = (rawMap, total, typeKey) =>
+      Object.entries(rawMap || {})
         .map(([category, info], idx) => ({
           category,
           amount: info.amount,
           count: info.count,
           pct: total > 0 ? Math.round((info.amount / total) * 100) : 0,
-          color: colorByCat[`${type}:${category}`] || CAT_COLORS[idx % CAT_COLORS.length],
+          color: colorByCat[`${typeKey}:${category}`] || CAT_COLORS[idx % CAT_COLORS.length],
           subList: Object.entries(info.subs)
             .map(([sub, amount]) => ({
               sub,
@@ -356,20 +427,27 @@ export async function GET(request, { params }) {
         }))
         .sort((a, b) => b.amount - a.amount);
 
-    const expenseCategories = formatCatList(expenseCatMap, expense, 'expense');
-    const incomeCategories = formatCatList(incomeCatMap, income, 'income');
+    const categoriesByType = {};
+    Array.from(typeSummaryMap.values()).forEach((ts) => {
+      categoriesByType[ts.key] = formatCatList(catByTypeRaw[ts.key], ts.amount, ts.key);
+    });
+    const expenseCategories = categoriesByType.expense || [];
+    const incomeCategories = categoriesByType.income || [];
 
     const sortedDates = Object.keys(dailyMap).sort();
     let runningNet = 0;
     const dailySeries = sortedDates.map((d) => {
       const row = dailyMap[d];
-      runningNet += row.income - row.expense;
+      runningNet += row.income - (row.operationalExpense + row.bills + row.savings);
       const [, mm, dd] = d.split('-');
       return {
         date: d,
         label: `${dd}/${mm}`,
         income: row.income,
-        expense: row.expense,
+        expense: row.operationalExpense,
+        totalExpense: row.expense,
+        bills: row.bills,
+        savings: row.savings,
         cumulativeNet: runningNet
       };
     });
@@ -387,7 +465,10 @@ export async function GET(request, { params }) {
     });
 
     const topExpenses = personTxs
-      .filter((t) => t.type === 'expense')
+      .filter((t) => {
+        const ti = resolveTxTypeInfo(t.type, typeMap);
+        return !ti.isTransfer && ti.direction === 'out' && !ti.isSaving;
+      })
       .sort((a, b) => b.amount - a.amount)
       .slice(0, 5);
 
@@ -404,7 +485,6 @@ export async function GET(request, { params }) {
       }))
       .sort((a, b) => b.expense + b.income - (a.expense + a.income));
 
-    // Related personal entities: Goals, Debts, Recurring
     const goals = goalDocs
       .filter((doc) => {
         const m = resolveRecordMember({ userId: doc.userId, ownerRole: doc.ownerRole, createdBy: doc.createdBy });
@@ -427,7 +507,7 @@ export async function GET(request, { params }) {
       .map((doc) => ({
         id: doc._id.toString(),
         title: doc.title || '',
-        type: doc.type === 'income' ? 'income' : 'expense',
+        type: String(doc.type || 'expense').trim() || 'expense',
         amount: Math.round(Number(doc.amount) || 0),
         category: doc.category || 'Tagihan & Utilitas',
         subCategory: String(doc.subCategory || ''),
@@ -436,19 +516,18 @@ export async function GET(request, { params }) {
         dayOfMonth: Math.min(28, Math.max(1, Number(doc.dayOfMonth) || 1))
       }));
 
-    // Personal smart insights
     const insights = [];
-    if (prevRange && prevExpense > 0 && expense > 0) {
-      const diffPct = Math.round(((expense - prevExpense) / prevExpense) * 100);
+    if (prevRange && prevOperational > 0 && operationalExpense > 0) {
+      const diffPct = Math.round(((operationalExpense - prevOperational) / prevOperational) * 100);
       if (diffPct < 0) {
         insights.push({
           type: 'success',
-          text: `Pengeluaran ${targetMember.label} turun ${Math.abs(diffPct)}% dibanding periode sebelumnya.`
+          text: `Belanja operasional ${targetMember.label} turun ${Math.abs(diffPct)}% dibanding periode lalu.`
         });
       } else if (diffPct > 0) {
         insights.push({
           type: 'warning',
-          text: `Pengeluaran ${targetMember.label} naik ${diffPct}% dibanding periode sebelumnya.`
+          text: `Belanja operasional ${targetMember.label} naik ${diffPct}% dibanding periode lalu.`
         });
       }
     }
@@ -456,13 +535,13 @@ export async function GET(request, { params }) {
       const topCat = expenseCategories[0];
       insights.push({
         type: 'info',
-        text: `Pos belanja terbesar: ${topCat.category} (${topCat.pct}% dari pengeluaran ${targetMember.label}).`
+        text: `Pos operasional terbesar: ${topCat.category} (${topCat.pct}% dari pengeluaran harian).`
       });
     }
-    if (familyPeriodExpense > 0 && expense > 0) {
+    if (savingsTotal > 0) {
       insights.push({
-        type: 'neutral',
-        text: `Kontribusi ${familyExpenseSharePct}% dari total pengeluaran keluarga pada periode ini.`
+        type: 'success',
+        text: `Alokasi Savings/Invest periode ini: Rp ${savingsTotal.toLocaleString('id-ID')}.`
       });
     }
     if (income > 0) {
@@ -473,7 +552,7 @@ export async function GET(request, { params }) {
             ? `Saving Rate ${savingRate}% — arus kas personal sangat sehat (≥ 20%).`
             : savingRate >= 0
               ? `Saving Rate ${savingRate}% — masih bisa ditingkatkan menuju 20%.`
-              : `Pengeluaran melampaui pemasukan personal (defisit ${Math.abs(savingRate)}%).`
+              : `Konsumsi melampaui pemasukan personal (defisit ${Math.abs(savingRate)}%).`
       });
     }
 
@@ -483,11 +562,13 @@ export async function GET(request, { params }) {
         totalTxAllTime,
         totalIncomeAllTime,
         totalExpenseAllTime,
+        totalSavingsAllTime,
         firstTxDate,
         lastTxDate,
         favoriteWallet: favWalletEntry ? favWalletEntry[0] : '-'
       },
       allMembers: Array.from(membersMap.values()),
+      transactionTypes,
       month,
       refMonth,
       cycleStartDay,
@@ -499,11 +580,18 @@ export async function GET(request, { params }) {
       summary: {
         income,
         expense,
+        operationalExpense,
+        billsTotal,
+        savingsTotal,
+        totalOutflow,
         transfer,
         balance,
         savingRate,
         txCount: personTxs.length,
-        expenseCount,
+        expenseCount: operationalCount + billsCount,
+        operationalCount,
+        billsCount,
+        savingsCount,
         incomeCount,
         elapsedDays,
         avgDailyExpense,
@@ -513,9 +601,14 @@ export async function GET(request, { params }) {
       },
       prevSummary: {
         income: prevIncome,
-        expense: prevExpense,
-        balance: prevIncome - prevExpense
+        expense: prevOperational + prevBills,
+        operationalExpense: prevOperational,
+        billsTotal: prevBills,
+        savingsTotal: prevSavings,
+        balance: prevIncome - (prevOperational + prevBills + prevSavings)
       },
+      typeBreakdown: Array.from(typeSummaryMap.values()),
+      categoriesByType,
       insights,
       transactions: personTxs,
       trend,
