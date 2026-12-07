@@ -67,6 +67,12 @@ Gunakan komponen berikut sebelum membuat komponen MUI mentah dari nol:
 - **Tombol Sekunder / Pendukung:** `<Button variant="outlined" color="secondary">` atau `color="inherit"`.
 - **Tombol Destruktif (Hapus):** `color="error"` (hanya di aksi hapus / konfirmasi `LippoAlertDialog`).
 
+### Catatan Penting Komponen & Mobile (`375×812`)
+- **`LippoDialog`:** gunakan prop `description` (bukan `subtitle`) untuk sub-judul dialog.
+- **`LippoAlertDialog`:** selalu kirim `onCancel` selain `onClose` agar tombol `Batal` menutup dialog.
+- **MUI `<Chip clickable>` dengan warna latar kustom:** sertakan `'&:focus, &.Mui-focusVisible': { bgcolor: ... }` agar tidak berkedip putih saat fokus.
+- **Mobile `0 px` horizontal overflow:** berikan `minWidth: 0` pada grid/flex children, bungkus setiap `<Chart>` dengan `<Box sx={{ width: '100%', minWidth: 0, overflow: 'hidden' }}>`, dan jaga label tab `LippoTabs` tetap ringkas agar muat sejajar di lebar `375px`.
+
 ---
 
 ## 4. Cara Menambah Fitur / Halaman Baru dengan Benar

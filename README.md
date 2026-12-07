@@ -37,10 +37,11 @@ Aplikasi pencatatan, analitik, dan perencanaan keuangan keluarga bersama berbasi
 
 Jika Anda (atau AI coding agent baru) akan memodifikasi proyek ini, baca urutan berikut:
 
-1. **[`AGENTS.md`](AGENTS.md)** — Titik masuk utama: aturan wajib proyek, peta folder, fitur inti, dan checklist sebelum deploy.
-2. **[`CLAUDE.md`](CLAUDE.md)** — Ringkasan cepat yang merujuk ke `AGENTS.md` (untuk Claude Code & coding agent lain).
-3. **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** — Alur state `TrackerContext`, skema 5 koleksi MongoDB, kontrak lengkap 10 API endpoint, dan logika siklus awal bulan.
-4. **[`docs/DESIGN-SYSTEM.md`](docs/DESIGN-SYSTEM.md)** — Token warna Light/Dark Mode, komponen UI baku (`PageHeader`, `FormSection`, `Field`, `LippoDialog`, `LippoAlertDialog`, `StatusPill`), dan cara menambah halaman baru.
+1. **[`AGENTS.md`](AGENTS.md)** — Titik masuk utama: aturan wajib proyek, peta folder aktual, fitur inti, dan checklist sebelum deploy.
+2. **[`docs/HANDOFF.md`](docs/HANDOFF.md)** — Catatan progress lengkap, keputusan desain, detail penting, dan ide tindak lanjut untuk sesi/chat baru.
+3. **[`CLAUDE.md`](CLAUDE.md)** — Ringkasan cepat yang merujuk ke `AGENTS.md` & `docs/HANDOFF.md` (untuk Claude Code & coding agent lain).
+4. **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)** — Alur state `TrackerContext`, skema 10 koleksi MongoDB, kontrak lengkap 27 API endpoint, logika siklus awal bulan, dan aturan Custom Jenis Transaksi.
+5. **[`docs/DESIGN-SYSTEM.md`](docs/DESIGN-SYSTEM.md)** — Token warna Light/Dark Mode, komponen UI baku (`PageHeader`, `FormSection`, `Field`, `LippoDialog`, `LippoAlertDialog`, `StatusPill`, `LippoTabs`), dan aturan responsivitas mobile.
 
 ---
 
