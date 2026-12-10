@@ -22,6 +22,35 @@ export async function PATCH(request, { params }) {
     }
 
     const body = await request.json();
+    const now = new Date().toISOString();
+
+    // Mode reorder (naik / turun)
+    if (body.move === 'up' || body.move === 'down') {
+      const siblings = await db
+        .collection('transaction_types')
+        .find({})
+        .sort({ sortOrder: 1, name: 1 })
+        .toArray();
+      const idx = siblings.findIndex((s) => s._id.toString() === id);
+      const swapIdx = body.move === 'up' ? idx - 1 : idx + 1;
+      if (idx >= 0 && swapIdx >= 0 && swapIdx < siblings.length) {
+        const reordered = [...siblings];
+        const tmp = reordered[idx];
+        reordered[idx] = reordered[swapIdx];
+        reordered[swapIdx] = tmp;
+        await db.collection('transaction_types').bulkWrite(
+          reordered.map((item, i) => ({
+            updateOne: {
+              filter: { _id: item._id },
+              update: { $set: { sortOrder: i + 1, updatedAt: now } }
+            }
+          }))
+        );
+      }
+      const updated = await db.collection('transaction_types').findOne({ _id: target._id });
+      return NextResponse.json({ ok: true, transactionType: serializeTransactionType(updated) });
+    }
+
     const name = body.name !== undefined ? String(body.name || '').trim().slice(0, 50) : target.name;
     const direction =
       body.direction !== undefined ? (body.direction === 'in' ? 'in' : 'out') : target.direction === 'in' ? 'in' : 'out';
@@ -77,7 +106,6 @@ export async function PATCH(request, { params }) {
       }
     }
 
-    const now = new Date().toISOString();
     await db.collection('transaction_types').updateOne(
       { _id: target._id },
       {

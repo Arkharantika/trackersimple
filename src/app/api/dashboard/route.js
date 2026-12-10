@@ -1,13 +1,15 @@
 import { NextResponse } from 'next/server';
 import { requireAuth, serializeUser } from '@/lib/auth';
 import {
+  DEFAULT_BUDGET_PRESETS,
+  DEFAULT_SAVING_PRESETS,
+  QUICK_AMOUNTS,
   buildTypeMap,
   countDaysInclusive,
   getCycleDateRange,
   getCycleMonthForDate,
   normalizeCycleStartDay,
-  normalizeRole,
-  normalizeWallet,
+  normalizePresetAmounts,
   resolveTxTypeInfo,
   shiftDateDays,
   shiftMonth
@@ -18,6 +20,8 @@ import {
   serializeCategory,
   serializeDebt,
   serializeGoal,
+  serializeMasterItem,
+  serializeRecurring,
   serializeTransactionType,
   serializeWallet
 } from '@/lib/serializers';
@@ -118,7 +122,8 @@ export async function GET(request) {
       walletDocs,
       walletAggRows,
       userDocs,
-      distinctTags
+      distinctTags,
+      masterItemDocs
     ] = await Promise.all([
       db.collection('transactions').find(periodFilter).sort({ date: -1, createdAt: -1 }).toArray(),
       rangeMode === 'month'
@@ -175,7 +180,8 @@ export async function GET(request) {
         ])
         .toArray(),
       db.collection('users').find({}).sort({ isAdmin: -1, createdAt: 1 }).toArray(),
-      db.collection('transactions').distinct('tag', { tag: { $nin: ['', null] } })
+      db.collection('transactions').distinct('tag', { tag: { $nin: ['', null] } }),
+      db.collection('master_items').find({}).sort({ group: 1, sortOrder: 1, name: 1 }).toArray()
     ]);
 
     const transactionTypes = typeDocs.map(serializeTransactionType);
@@ -249,28 +255,37 @@ export async function GET(request) {
       });
     }
 
-    const recurring = recurringDocs.map((doc) => ({
-      id: doc._id.toString(),
-      title: doc.title || '',
-      type: String(doc.type || 'expense').trim() || 'expense',
-      amount: Math.round(Number(doc.amount) || 0),
-      category: doc.category || 'Tagihan & Utilitas',
-      subCategory: String(doc.subCategory || ''),
-      wallet: normalizeWallet(doc.wallet),
-      role: normalizeRole(doc.role, 'Anggota'),
-      dayOfMonth: Math.min(28, Math.max(1, Number(doc.dayOfMonth) || 1))
-    }));
-
+    const recurring = recurringDocs.map(serializeRecurring);
     const goals = goalDocs.map(serializeGoal);
     const debts = debtDocs.map(serializeDebt);
     const categories = categoryDocs.map(serializeCategory);
     const wallets = walletDocs.map(serializeWallet);
     const walletBalances = computeWalletBalances(walletDocs, walletAggRows, transactionTypes);
     const users = userDocs.map(serializeUser);
-    const availableTags = (Array.isArray(distinctTags) ? distinctTags : [])
-      .map((t) => String(t || '').trim())
-      .filter(Boolean)
-      .sort((a, b) => a.localeCompare(b));
+    const masterItems = masterItemDocs.map(serializeMasterItem);
+
+    const tagSet = new Map();
+    masterItems
+      .filter((item) => item.group === 'tag' && item.active !== false)
+      .forEach((item) => {
+        const clean = String(item.name || '').trim();
+        if (clean) tagSet.set(clean.toLowerCase(), clean);
+      });
+    (Array.isArray(distinctTags) ? distinctTags : []).forEach((t) => {
+      const clean = String(t || '').trim();
+      if (clean && !tagSet.has(clean.toLowerCase())) tagSet.set(clean.toLowerCase(), clean);
+    });
+    recurring.forEach((r) => {
+      const clean = String(r.tag || '').trim();
+      if (clean && !tagSet.has(clean.toLowerCase())) tagSet.set(clean.toLowerCase(), clean);
+    });
+    const availableTags = Array.from(tagSet.values()).sort((a, b) => a.localeCompare(b));
+
+    const presets = {
+      quickAmounts: normalizePresetAmounts(settingsDoc?.quickAmounts, QUICK_AMOUNTS),
+      savingPresets: normalizePresetAmounts(settingsDoc?.savingPresets, DEFAULT_SAVING_PRESETS),
+      budgetPresets: normalizePresetAmounts(settingsDoc?.budgetPresets, DEFAULT_BUDGET_PRESETS)
+    };
 
     return NextResponse.json({
       currentUser,
@@ -279,6 +294,8 @@ export async function GET(request) {
       categories,
       wallets,
       walletBalances,
+      masterItems,
+      presets,
       availableTags,
       month,
       cycleStartDay,

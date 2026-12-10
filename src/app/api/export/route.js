@@ -7,13 +7,15 @@ import {
   getCycleDateRange,
   normalizeCycleStartDay,
   normalizeRole,
-  resolveTxTypeInfo
+  resolveTxTypeInfo,
+  resolveWalletTypeLabel
 } from '@/lib/constants';
 import {
   computeWalletBalances,
   mapTransaction,
   serializeDebt,
   serializeGoal,
+  serializeMasterItem,
   serializeTransactionType
 } from '@/lib/serializers';
 
@@ -87,7 +89,7 @@ export async function GET(request) {
       fileSuffix = `${startDate}_sd_${endDate}`;
     }
 
-    const [txDocs, cycleDocs, budgetDoc, goalDocs, debtDocs, typeDocs, catDocs, walletDocs, walletAggRows] = await Promise.all([
+    const [txDocs, cycleDocs, budgetDoc, goalDocs, debtDocs, typeDocs, catDocs, walletDocs, walletAggRows, walletTypeDocs] = await Promise.all([
       db.collection('transactions').find(txFilter).sort({ date: -1, createdAt: -1 }).toArray(),
       rangeMode === 'month'
         ? Promise.resolve(null)
@@ -111,10 +113,12 @@ export async function GET(request) {
             }
           }
         ])
-        .toArray()
+        .toArray(),
+      db.collection('master_items').find({ group: 'wallet_type' }).sort({ sortOrder: 1, name: 1 }).toArray()
     ]);
 
     const transactionTypes = typeDocs.map(serializeTransactionType);
+    const walletTypeItems = walletTypeDocs.map(serializeMasterItem);
     const typeMap = buildTypeMap(transactionTypes);
 
     const transactions = txDocs.map((d) => mapTransaction(d, month));
@@ -339,6 +343,7 @@ export async function GET(request) {
     });
     walletSheet.columns = [
       { header: 'Nama Dompet', width: 24 },
+      { header: 'Tipe', width: 18 },
       { header: 'Saldo Awal', width: 18 },
       { header: 'Total Masuk', width: 18 },
       { header: 'Total Keluar', width: 18 },
@@ -347,13 +352,14 @@ export async function GET(request) {
       { header: 'Saldo Aktual', width: 20 }
     ];
     styleHeaderRow(walletSheet.getRow(1), 'FF2370AA');
-    ['B1', 'C1', 'D1', 'E1', 'F1', 'G1'].forEach((addr) => {
+    ['C1', 'D1', 'E1', 'F1', 'G1', 'H1'].forEach((addr) => {
       walletSheet.getCell(addr).alignment = { vertical: 'middle', horizontal: 'right' };
     });
 
     walletBalances.forEach((wb) => {
       const r = walletSheet.addRow([
         wb.wallet,
+        resolveWalletTypeLabel(wb.type, walletTypeItems),
         wb.initialBalance,
         wb.totalIncome,
         wb.totalExpense,
@@ -362,11 +368,11 @@ export async function GET(request) {
         wb.balance
       ]);
       r.height = 20;
-      [2, 3, 4, 5, 6, 7].forEach((c) => {
+      [3, 4, 5, 6, 7, 8].forEach((c) => {
         r.getCell(c).numFmt = RUPIAH_FMT;
         r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
       });
-      r.getCell(7).font = { bold: true, color: { argb: wb.balance < 0 ? 'FFDC2626' : 'FF059669' } };
+      r.getCell(8).font = { bold: true, color: { argb: wb.balance < 0 ? 'FFDC2626' : 'FF059669' } };
     });
 
     /* ==================== SHEET 4: BUDGET KATEGORI ==================== */
@@ -466,6 +472,7 @@ export async function GET(request) {
     });
     debtSheet.columns = [
       { header: 'Jenis', width: 14 },
+      { header: 'Kategori', width: 20 },
       { header: 'Pihak / Orang', width: 20 },
       { header: 'Keterangan', width: 26 },
       { header: 'Total', width: 18 },
@@ -475,7 +482,7 @@ export async function GET(request) {
       { header: 'Status', width: 14 }
     ];
     styleHeaderRow(debtSheet.getRow(1), 'FF8B794F');
-    ['D1', 'E1', 'F1'].forEach((addr) => {
+    ['E1', 'F1', 'G1'].forEach((addr) => {
       debtSheet.getCell(addr).alignment = { vertical: 'middle', horizontal: 'right' };
     });
 
@@ -483,6 +490,7 @@ export async function GET(request) {
       const remain = Math.max(0, d.totalAmount - d.paidAmount);
       const r = debtSheet.addRow([
         d.type === 'receivable' ? 'Piutang' : 'Hutang',
+        d.category || '-',
         d.person,
         d.title,
         d.totalAmount,
@@ -492,11 +500,11 @@ export async function GET(request) {
         d.status === 'paid' ? 'Lunas' : 'Belum Lunas'
       ]);
       r.height = 20;
-      [4, 5, 6].forEach((c) => {
+      [5, 6, 7].forEach((c) => {
         r.getCell(c).numFmt = RUPIAH_FMT;
         r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
       });
-      r.getCell(8).font = {
+      r.getCell(9).font = {
         bold: true,
         color: { argb: d.status === 'paid' ? 'FF059669' : 'FFDC2626' }
       };

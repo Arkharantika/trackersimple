@@ -1,8 +1,8 @@
 import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import { requireAdmin } from '@/lib/auth';
-import { CAT_COLORS } from '@/lib/constants';
-import { VALID_WALLET_TYPES, serializeWallet } from '@/lib/serializers';
+import { CAT_COLORS, slugifyTypeKey } from '@/lib/constants';
+import { serializeWallet } from '@/lib/serializers';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,11 +22,38 @@ export async function PATCH(request, { params }) {
     }
 
     const body = await request.json();
+    const now = new Date().toISOString();
+
+    // Mode reorder dompet (naik / turun)
+    if (body.move === 'up' || body.move === 'down') {
+      const siblings = await db
+        .collection('wallets')
+        .find({})
+        .sort({ sortOrder: 1, name: 1 })
+        .toArray();
+      const idx = siblings.findIndex((s) => s._id.toString() === id);
+      const swapIdx = body.move === 'up' ? idx - 1 : idx + 1;
+      if (idx >= 0 && swapIdx >= 0 && swapIdx < siblings.length) {
+        const reordered = [...siblings];
+        const tmp = reordered[idx];
+        reordered[idx] = reordered[swapIdx];
+        reordered[swapIdx] = tmp;
+        await db.collection('wallets').bulkWrite(
+          reordered.map((item, i) => ({
+            updateOne: {
+              filter: { _id: item._id },
+              update: { $set: { sortOrder: i + 1, updatedAt: now } }
+            }
+          }))
+        );
+      }
+      const updated = await db.collection('wallets').findOne({ _id: target._id });
+      return NextResponse.json({ ok: true, wallet: serializeWallet(updated) });
+    }
+
     const name = body.name !== undefined ? String(body.name || '').trim().slice(0, 50) : target.name;
-    const type =
-      body.type !== undefined && VALID_WALLET_TYPES.includes(body.type)
-        ? body.type
-        : target.type || 'other';
+    const rawType = body.type !== undefined ? String(body.type || '').trim().slice(0, 40) : '';
+    const type = rawType ? slugifyTypeKey(rawType) : target.type || 'other';
     const initialBalance =
       body.initialBalance !== undefined
         ? Math.round(Number(body.initialBalance) || 0)
@@ -51,7 +78,6 @@ export async function PATCH(request, { params }) {
       }
     }
 
-    const now = new Date().toISOString();
     await db.collection('wallets').updateOne(
       { _id: target._id },
       { $set: { name, type, initialBalance, color, active, updatedAt: now } }
@@ -61,7 +87,18 @@ export async function PATCH(request, { params }) {
       await Promise.all([
         db.collection('transactions').updateMany({ wallet: target.name }, { $set: { wallet: name } }),
         db.collection('transactions').updateMany({ toWallet: target.name }, { $set: { toWallet: name } }),
-        db.collection('recurring').updateMany({ wallet: target.name }, { $set: { wallet: name } })
+        db.collection('recurring').updateMany({ wallet: target.name }, { $set: { wallet: name } }),
+        db.collection('recurring').updateMany({ toWallet: target.name }, { $set: { toWallet: name } }),
+        db.collection('goals').updateMany(
+          { 'history.wallet': target.name },
+          { $set: { 'history.$[elem].wallet': name } },
+          { arrayFilters: [{ 'elem.wallet': target.name }] }
+        ),
+        db.collection('debts').updateMany(
+          { 'payments.wallet': target.name },
+          { $set: { 'payments.$[elem].wallet': name } },
+          { arrayFilters: [{ 'elem.wallet': target.name }] }
+        )
       ]);
     }
 

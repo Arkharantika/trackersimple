@@ -1,7 +1,7 @@
 # Handoff & Catatan Progress Lengkap — ParadisaLand (Keuangan Keluarga)
 
-> **Terakhir diperbarui:** 7 Desember 2026  
-> **Commit terakhir sebelum dokumen ini:** `0d25622` (`main...origin/main`)  
+> **Terakhir diperbarui:** 10 Desember 2026  
+> **Commit terakhir sebelum dokumen ini:** `4a02aea` (`main...origin/main`)  
 > **Live Production (Vercel):** https://trackersimple.vercel.app  
 > **Repositori GitHub:** https://github.com/Arkharantika/trackersimple (auto-deploy ke Vercel pada setiap push ke `main`)  
 > **Lokasi Workspace Lokal:** `c:\Users\User\Desktop\sementara\paradisa-tracker`
@@ -16,8 +16,8 @@ Dokumen ini adalah **catatan serah terima (handoff)** lengkap agar percakapan ba
 - **Database Produksi Aktif:** MongoDB Atlas (`paradisa_tracker`) terhubung lewat `.env.local` (gitignored) dan **berisi transaksi asli keluarga** (user aktif: `Admin`, `Rifqi paradisa` / `Suami`, `Athaya Salsabila` / `Istri`).
 - **Inventaris Aktual Kode:**
   - **12 Halaman Next.js App Router** (`src/app/**/page.tsx`)
-  - **27 API Route Handlers** (`src/app/api/**/route.js`, seluruhnya `export const dynamic = 'force-dynamic'`)
-  - **10 Koleksi MongoDB** (`users`, `transaction_types`, `categories`, `wallets`, `transactions`, `budgets`, `settings`, `recurring`, `goals`, `debts`)
+  - **29 API Route Handlers** (`src/app/api/**/route.js`, seluruhnya `export const dynamic = 'force-dynamic'`)
+  - **11 Koleksi MongoDB** (`users`, `transaction_types`, `categories`, `wallets`, `master_items`, `transactions`, `budgets`, `settings`, `recurring`, `goals`, `debts`)
   - **5 Modul Library Inti** (`src/lib/auth.js`, `constants.ts`, `memberResolver.js`, `mongodb.js`, `serializers.js`)
 
 ---
@@ -79,6 +79,26 @@ Menjawab langsung masukan istri (Athaya) & permintaan kustomisasi penuh:
 - **Drill-Down Detail Transaksi per Kategori & Sub-Kategori:**
   - Di `/analitik` (Tab `Kategori`) dan `/personal/[memberKey]` (Tab `Analitik`), grafik Donut mendukung perpindahan ke **seluruh jenis transaksi**.
   - Klik kategori → menampilkan chip **Sub-Kategori** yang bisa diklik **sekaligus daftar transaksi detailnya** tepat di bawahnya (lengkap dengan tombol **Edit** cepat untuk memindahkan jenis/kategori jika perlu).
+
+### Milestone 7 — Kustomisasi & Edit Penuh Seluruh Aspek Item Sistem (10 Des 2026)
+- **Koleksi & API Baru `master_items` (`/api/master/items`, `/api/master/items/[id]`):**
+  - Menjadikan **Tipe Dompet** (`wallet_type`), **Kategori Saving** (`saving_category`), **Kategori Hutang/Piutang** (`debt_category`), **Tag / Event** (`tag`), dan **Preset Role Anggota** (`role_preset`) 100% dapat ditambah, diedit/rename (dengan sinkronisasi otomatis ke koleksi terkait), diurutkan (`sortOrder` naik/turun), diwarnai (termasuk custom hex color picker), serta diarsip/aktifkan kembali.
+  - **Preset Nominal Cepat** (`quickAmounts`, `savingPresets`, `budgetPresets`) kini tersimpan global di `settings` (`/api/settings`) dan dapat diedit dari Master Data.
+- **Pusat Master Data 5 Tab (`/master-data`):**
+  - Tab `Jenis`, `Kategori` (kini dilengkapi **edit/rename & reorder Sub-Kategori inline** dengan sinkronisasi otomatis ke transaksi & rutin), `Dompet` (+ Master Tipe Dompet), `Saving & Hutang`, dan `Tag & Preset`.
+  - Seluruh item Master (Jenis, Kategori, Dompet, Master Items) mendukung tombol reorder naik/turun dan `ColorPickerField` custom hex.
+- **Kustomisasi Inline di Semua Form (`QuickMasterModal`):**
+  - Admin dapat langsung menambah Jenis, Kategori, Sub-Kategori, Dompet, Kategori Saving, Kategori Hutang, Tag, dan Preset Role dari dalam form tanpa pindah halaman (`Ringkasan & Input`, `Edit Transaksi`, `Hutang & Rutin`, `Saving & Tabungan`, `Saldo & Dompet`, `Budget Kategori`, `Manajemen User`).
+- **Kesetaraan Penuh Template Rutin & Perbaikan Sinkronisasi Transaksi:**
+  - `Tambah / Edit Template Rutin` (`/hutang-rutin`) kini setara dengan `Ringkasan & Input`: tombol pil warna seluruh jenis + **`Transfer` antar dompet (`toWallet`)**, Nominal Cepat, Sub-Kategori, `#Tag`, dan Catatan.
+  - `Setor/Tarik Saving` (`/tabungan`), `Bayar/Terima Hutang` (`/hutang-rutin`), dan `Sesuaikan Saldo` (`/dompet-saldo`) kini membiarkan user memilih **Jenis Transaksi, Kategori, Sub-Kategori, & Tag** sendiri (default cerdas: `savings` untuk setor saving, `bills` untuk bayar hutang, non-operasional untuk selisih saldo minus; memperbaiki bug `computeWalletBalances` di `/api/wallets/adjust`).
+  - Riwayat mutasi di `/tabungan` (setor/tarik), `/hutang-rutin` (riwayat cicilan), dan `/dompet-saldo` (mutasi dompet) kini semua mendukung **Edit & Hapus** langsung.
+  - `/budget-kategori` kini mendukung filter per Jenis Transaksi (termasuk target alokasi bulanan untuk `Savings / Invest`).
+- **Reformasi Sistem Role (`Admin` vs `User`) & Privilege "Dicatat Sebagai":**
+  - Memisahkan tegas **Tingkat Hak Akses** (`Admin` vs `User`) dari **Role / Label Anggota** (`Suami`, `Istri`, `Anak`, `Orang Tua`, `Bersama`, atau role custom dari Master Data).
+  - Menambahkan helper server `resolveActorAssignment` (`src/lib/auth.js`) dan komponen `ActorSelectorField` (`src/components/paradisa/ActorSelectorField.tsx`):
+    - Akun **`User`** otomatis terkunci mencatat atas namanya sendiri.
+    - Akun **`Admin`** mendapat form tambahan **"Dicatat Sebagai / Pemilik"** (default akun sendiri, bebas pilih akun terdaftar atau role custom seperti `Bersama`/`Anak` + tombol `+ Role Baru`) pada **Tambah Transaksi (`/`)**, **Edit Transaksi (`EditTransactionModal`)**, **Tambah/Edit Template Rutin** (termasuk pewarisan pemilik saat klik *Catat Bulan Ini*), **Saving (`/tabungan`)**, dan **Hutang/Piutang (`/hutang-rutin`)** — dengan sinkronisasi `userId`/`role`/`createdBy` yang 100% akurat ke `/analitik` & `/personal/[memberKey]`.
 
 ---
 

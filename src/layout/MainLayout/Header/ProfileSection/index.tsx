@@ -158,7 +158,7 @@ const ProfileSection = ({ compact = false }: { compact?: boolean }) => {
                             Hak Akses
                           </Typography>
                           <StatusPill
-                            label={currentUser.isAdmin ? 'Admin Penuh' : `Member (${displayRole})`}
+                            label={currentUser.isAdmin ? 'Admin Penuh' : `User (${displayRole})`}
                             type={currentUser.isAdmin ? 'additional' : currentUser.statusType || 'info'}
                             size="small"
                             icon={currentUser.isAdmin ? <IconShield size={12} /> : undefined}

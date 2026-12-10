@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/auth';
+import { requireAuth, resolveActorAssignment } from '@/lib/auth';
 import { TRANSFER_CATEGORY, normalizeWallet } from '@/lib/constants';
 import { mapTransaction } from '@/lib/serializers';
 
@@ -171,7 +171,9 @@ export async function POST(request) {
       }
     }
 
-    // Identitas pencatat selalu otomatis mengikuti sesi akun yang sedang login
+    // User biasa otomatis terkunci ke akun sendiri; Admin dapat memilih atas nama user / role tertentu
+    const actor = await resolveActorAssignment(db, user, body);
+
     const doc = {
       date,
       month: date.slice(0, 7),
@@ -181,11 +183,12 @@ export async function POST(request) {
       amount,
       note,
       tag,
-      role: user.role,
+      role: actor.role,
       wallet,
       toWallet,
-      userId: user.id,
-      createdBy: user.name,
+      userId: actor.userId,
+      createdBy: actor.createdBy,
+      recordedBy: actor.recordedBy,
       recurringId,
       createdAt: new Date().toISOString()
     };

@@ -2410,6 +2410,7 @@ export default function PersonalDetailPage() {
                                   label={d.type === 'payable' ? 'Hutang' : 'Piutang'}
                                   type={d.type === 'payable' ? 'error' : 'success'}
                                 />
+                                {d.category && <StatusPill label={d.category} type="neutral" size="small" />}
                               </Stack>
                               <StatusPill
                                 label={d.status === 'paid' ? 'Lunas' : `Sisa ${formatRupiah(remaining)}`}
@@ -2456,45 +2457,54 @@ export default function PersonalDetailPage() {
                         gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))' }
                       }}
                     >
-                      {data.recurring.map((r) => (
-                        <Stack
-                          key={r.id}
-                          direction="row"
-                          justifyContent="space-between"
-                          alignItems="center"
-                          spacing={1}
-                          sx={{
-                            p: 1.5,
-                            borderRadius: '10px',
-                            bgcolor: 'var(--color-black-200)',
-                            border: '1px solid var(--color-black-400)'
-                          }}
-                        >
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography noWrap sx={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
-                              {r.title}
-                            </Typography>
-                            <Typography noWrap sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                              Tiap Tgl {r.dayOfMonth} • {r.category} • {r.wallet}
-                            </Typography>
-                          </Box>
-                          <Typography
+                      {data.recurring.map((r) => {
+                        const rTypeInfo = getTypeInfo(r.type);
+                        const isTransferRec = rTypeInfo.isTransfer;
+                        return (
+                          <Stack
+                            key={r.id}
+                            direction="row"
+                            justifyContent="space-between"
+                            alignItems="center"
+                            spacing={1}
                             sx={{
-                              fontSize: '0.875rem',
-                              fontWeight: 700,
-                              flexShrink: 0,
-                              color:
-                                r.type === 'income'
-                                  ? 'var(--color-status-success-text)'
-                                  : 'var(--color-status-error-text)',
-                              fontVariantNumeric: 'tabular-nums'
+                              p: 1.5,
+                              borderRadius: '10px',
+                              bgcolor: 'var(--color-black-200)',
+                              border: '1px solid var(--color-black-400)'
                             }}
                           >
-                            {r.type === 'income' ? '+' : '-'}
-                            {formatRupiah(r.amount)}
-                          </Typography>
-                        </Stack>
-                      ))}
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography noWrap sx={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                                {r.title}
+                              </Typography>
+                              <Typography noWrap sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                                Tiap Tgl {r.dayOfMonth} •{' '}
+                                {isTransferRec
+                                  ? `${r.wallet} → ${r.toWallet}`
+                                  : `${rTypeInfo.name} • ${r.category} • ${r.wallet}`}
+                              </Typography>
+                            </Box>
+                            <Typography
+                              sx={{
+                                fontSize: '0.875rem',
+                                fontWeight: 700,
+                                flexShrink: 0,
+                                color:
+                                  isTransferRec || rTypeInfo.isSaving
+                                    ? 'var(--color-status-info-text)'
+                                    : rTypeInfo.direction === 'in'
+                                      ? 'var(--color-status-success-text)'
+                                      : 'var(--color-status-error-text)',
+                                fontVariantNumeric: 'tabular-nums'
+                              }}
+                            >
+                              {isTransferRec ? '⇄ ' : rTypeInfo.direction === 'in' ? '+' : '-'}
+                              {formatRupiah(r.amount)}
+                            </Typography>
+                          </Stack>
+                        );
+                      })}
                     </Box>
                   )}
                 </FormSection>

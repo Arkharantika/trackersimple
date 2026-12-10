@@ -3,11 +3,29 @@ export type StatusPillType = 'info' | 'error' | 'waiting' | 'success' | 'additio
 export type TransactionTypeDirection = 'out' | 'in';
 export type TxType = string;
 export type CategoryType = string;
-export type WalletType = 'cash' | 'bank' | 'ewallet' | 'credit' | 'other';
+export type WalletType = string;
+export type MasterItemGroup = 'wallet_type' | 'saving_category' | 'debt_category' | 'tag' | 'role_preset';
 export type DebtType = 'payable' | 'receivable';
 export type DebtStatus = 'open' | 'paid';
 export type RangeMode = 'month' | 'custom' | 'all';
 export type PeriodPreset = 'month' | '7d' | '30d' | 'all' | 'custom';
+
+export interface MasterItem {
+  id: string;
+  group: MasterItemGroup;
+  key: string;
+  name: string;
+  color: string;
+  statusType?: StatusPillType;
+  sortOrder: number;
+  active: boolean;
+}
+
+export interface PresetSettings {
+  quickAmounts: number[];
+  savingPresets: number[];
+  budgetPresets: number[];
+}
 
 export interface TransactionTypeItem {
   id: string;
@@ -115,12 +133,17 @@ export interface TrendPoint {
 export interface RecurringItem {
   id: string;
   title: string;
-  type: CategoryType;
+  type: TxType;
   amount: number;
   category: string;
   subCategory: string;
   wallet: string;
+  toWallet: string;
+  tag: string;
+  note: string;
   role: string;
+  userId: string;
+  createdBy: string;
   dayOfMonth: number;
 }
 
@@ -143,6 +166,8 @@ export interface SavingsGoal {
   currentAmount: number;
   deadline: string;
   ownerRole: string;
+  userId: string;
+  createdBy: string;
   note: string;
   history: GoalHistoryItem[];
 }
@@ -159,6 +184,7 @@ export interface DebtPayment {
 export interface DebtItem {
   id: string;
   type: DebtType;
+  category: string;
   person: string;
   title: string;
   totalAmount: number;
@@ -167,6 +193,7 @@ export interface DebtItem {
   status: DebtStatus;
   note: string;
   role: string;
+  userId: string;
   createdBy: string;
   payments: DebtPayment[];
   createdAt: string;
@@ -184,6 +211,25 @@ export const SAVING_CATEGORIES: string[] = [
   'Kesehatan',
   'Hari Raya / Acara',
   'Lainnya'
+];
+
+export const DEBT_CATEGORIES: string[] = [
+  'Cicilan Barang',
+  'KPR / Properti',
+  'Kartu Kredit / PayLater',
+  'Pinjaman Keluarga / Teman',
+  'Talangan',
+  'Pinjaman Bank / KTA',
+  'Lainnya'
+];
+
+export const DEFAULT_ROLE_PRESETS_SEED: Array<{ name: string; statusType: StatusPillType; color: string }> = [
+  { name: 'Suami', statusType: 'info', color: '#2370AA' },
+  { name: 'Istri', statusType: 'error', color: '#602626' },
+  { name: 'Anak', statusType: 'waiting', color: '#D97706' },
+  { name: 'Orang Tua', statusType: 'success', color: '#2E7D5B' },
+  { name: 'Bersama', statusType: 'additional', color: '#0D9488' },
+  { name: 'Admin', statusType: 'additional', color: '#8B794F' }
 ];
 
 export const STATUS_STYLE_MAP: Record<StatusPillType, { color: string; soft: string; border: string; label: string }> = {
@@ -511,6 +557,74 @@ export const DEFAULT_WALLETS_SEED: Array<{
 ];
 
 export const QUICK_AMOUNTS: number[] = [10000, 20000, 50000, 100000, 250000, 500000];
+export const DEFAULT_SAVING_PRESETS: number[] = [50000, 100000, 250000, 500000, 1000000];
+export const DEFAULT_BUDGET_PRESETS: number[] = [3_000_000, 5_000_000, 7_500_000, 10_000_000, 15_000_000, 20_000_000];
+
+export const DEFAULT_MASTER_ITEMS_SEED: Array<{
+  group: MasterItemGroup;
+  key: string;
+  name: string;
+  color: string;
+  statusType?: StatusPillType;
+  sortOrder: number;
+}> = [
+  ...WALLET_TYPES.map((wt, idx) => ({
+    group: 'wallet_type' as MasterItemGroup,
+    key: wt.value,
+    name: wt.label,
+    color: CAT_COLORS[idx % CAT_COLORS.length],
+    sortOrder: idx + 1
+  })),
+  ...SAVING_CATEGORIES.map((name, idx) => ({
+    group: 'saving_category' as MasterItemGroup,
+    key: slugifyTypeKey(name),
+    name,
+    color: CAT_COLORS[(idx + 2) % CAT_COLORS.length],
+    sortOrder: idx + 1
+  })),
+  ...DEBT_CATEGORIES.map((name, idx) => ({
+    group: 'debt_category' as MasterItemGroup,
+    key: slugifyTypeKey(name),
+    name,
+    color: CAT_COLORS[(idx + 4) % CAT_COLORS.length],
+    sortOrder: idx + 1
+  })),
+  ...DEFAULT_ROLE_PRESETS_SEED.map((rp, idx) => ({
+    group: 'role_preset' as MasterItemGroup,
+    key: slugifyTypeKey(rp.name),
+    name: rp.name,
+    color: rp.color,
+    statusType: rp.statusType,
+    sortOrder: idx + 1
+  }))
+];
+
+export function normalizePresetAmounts(raw: unknown, fallback: number[]): number[] {
+  if (!Array.isArray(raw)) return [...fallback];
+  const clean = Array.from(
+    new Set(
+      raw
+        .map((v) => Math.round(Number(v) || 0))
+        .filter((v) => Number.isFinite(v) && v > 0 && v <= 10_000_000_000)
+    )
+  )
+    .sort((a, b) => a - b)
+    .slice(0, 12);
+  return clean.length > 0 ? clean : [...fallback];
+}
+
+export function resolveWalletTypeLabel(typeKey: string, walletTypeItems?: MasterItem[]): string {
+  const clean = String(typeKey || 'other').trim();
+  if (Array.isArray(walletTypeItems) && walletTypeItems.length > 0) {
+    const matched = walletTypeItems.find(
+      (item) => item.key.toLowerCase() === clean.toLowerCase() || item.name.toLowerCase() === clean.toLowerCase()
+    );
+    if (matched) return matched.name;
+  }
+  const builtIn = WALLET_TYPES.find((wt) => wt.value === clean);
+  if (builtIn) return builtIn.label;
+  return clean ? clean.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : 'Lainnya';
+}
 
 export function normalizeStatusType(value: unknown, fallback: StatusPillType = 'info'): StatusPillType {
   const raw = String(value || '').trim().toLowerCase();

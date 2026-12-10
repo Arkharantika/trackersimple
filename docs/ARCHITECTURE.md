@@ -24,7 +24,7 @@ Browser (HP / Laptop / PC keluarga — PWA)
   │
   ▼ fetch('/api/...', { cache: 'no-store' })
 Next.js App Router Route Handlers (27 route di src/app/api/**/route.js, dynamic = 'force-dynamic')
-  ├── src/lib/auth.js           (PIN scrypt+HMAC, signed session cookie 90 hari, requireAuth/Admin, auto-seed)
+  ├── src/lib/auth.js           (PIN scrypt+HMAC, signed session cookie 90 hari, requireAuth/Admin, resolveActorAssignment, auto-seed)
   ├── src/lib/memberResolver.js (Resolusi identitas user:<id> & histori role:<name> lintas koleksi)
   ├── src/lib/serializers.js    (Serialisasi dokumen + computeWalletBalances)
   └── src/lib/constants.ts      (Tipe TS, seed default, resolveTxTypeInfo, kalkulasi siklus & format Rupiah)
@@ -40,7 +40,8 @@ MongoDB Atlas (Cluster0 — database default: paradisa_tracker)
   ├── settings           (pengaturan global bersama: cycleStartDay)
   ├── recurring          (template tagihan/pemasukan/saving rutin bulanan)
   ├── goals              (kantong saving/tabungan + category bebas, color, history[] setor/tarik)
-  └── debts              (hutang/piutang + dueDate, status, payments[] cicilan)
+  ├── debts              (hutang/piutang + category kustom, dueDate, status, payments[] cicilan editable)
+  └── master_items       (master item dinamis: wallet_type, saving_category, debt_category, tag, role_preset)
 ```
 
 ### Mengapa State Dipusatkan di `TrackerContext`?
@@ -137,16 +138,21 @@ Koneksi dan inisialisasi indeks berada di [`src/lib/mongodb.js`](../src/lib/mong
 - `month` (`YYYY-MM`, **unique index**), `limit` (target total siklus), `categoryLimits` (`Record<string, number>`), `updatedBy`, `updatedAt`.
 
 ### 2.7 Koleksi `settings`
-- Dokumen tunggal `key: 'app_settings'` (**unique index**), `cycleStartDay` (`1..31`, default `1`), `updatedBy`, `updatedAt`.
+- Dokumen tunggal `key: 'app_settings'` (**unique index**), `cycleStartDay` (`1..31`, default `1`), `quickAmounts` (`number[]`), `savingPresets` (`number[]`), `budgetPresets` (`number[]`), `updatedBy`, `updatedAt`.
 
 ### 2.8 Koleksi `recurring`
-- `title`, `type` (mengacu `transaction_types.key`), `amount`, `category`, `subCategory`, `wallet`, `role`, `dayOfMonth` (`1..28`), `createdAt`. **Indeks:** `{ dayOfMonth: 1 }`.
+- `title`, `type` (`'transfer'` atau `transaction_types.key`), `amount`, `category`, `subCategory`, `wallet`, `toWallet` (khusus `transfer`), `tag`, `note`, `role`, `userId`, `createdBy`, `dayOfMonth` (`1..28`), `createdAt`. **Indeks:** `{ dayOfMonth: 1 }`.
 
 ### 2.9 Koleksi `goals` (Kantong Saving & Tabungan)
-- `title`, `category` (bebas/custom), `color`, `targetAmount`, `currentAmount`, `deadline`, `ownerRole`, `userId`, `createdBy`, `note`, `history[]` (`{ id, action: 'deposit'|'withdraw', amount, wallet, date, note, recordedBy }`), `createdAt`, `updatedAt`. **Indeks:** `{ createdAt: -1 }`.
+- `title`, `category` (mengacu Master `saving_category` atau custom), `color`, `targetAmount`, `currentAmount`, `deadline`, `ownerRole`, `userId`, `createdBy`, `note`, `history[]` (`{ id, action: 'deposit'|'withdraw', amount, wallet, date, note, recordedBy }` — mendukung edit & hapus item riwayat), `createdAt`, `updatedAt`. **Indeks:** `{ createdAt: -1 }`.
 
 ### 2.10 Koleksi `debts` (Hutang & Piutang)
-- `type` (`payable` | `receivable`), `person`, `title`, `totalAmount`, `paidAmount`, `dueDate`, `status` (`open` | `paid`), `note`, `role`, `userId`, `createdBy`, `payments[]` (`{ id, date, amount, wallet, note, recordedBy }`), `createdAt`, `updatedAt`. **Indeks:** `{ status: 1, dueDate: 1 }`, `{ createdAt: -1 }`.
+- `type` (`payable` | `receivable`), `category` (mengacu Master `debt_category` atau custom), `person`, `title`, `totalAmount`, `paidAmount`, `dueDate`, `status` (`open` | `paid`), `note`, `role`, `userId`, `createdBy`, `payments[]` (`{ id, date, amount, wallet, note, recordedBy }` — mendukung edit & hapus item riwayat), `createdAt`, `updatedAt`. **Indeks:** `{ status: 1, dueDate: 1 }`, `{ createdAt: -1 }`.
+
+### 2.11 Koleksi `master_items` (Master Item Sistem Dinamis)
+- `group` (`'wallet_type' | 'saving_category' | 'debt_category' | 'tag' | 'role_preset'`), `key` (slug unik per grup), `name`, `color`, `statusType` (khusus `role_preset`), `sortOrder`, `active`, `createdAt`, `updatedAt`.
+- **Indeks:** `{ group: 1, key: 1 }` (`unique: true`), `{ group: 1, sortOrder: 1, name: 1 }`.
+- Rename pada `saving_category` otomatis menyelaraskan `goals.category`; `debt_category` → `debts.category`; `tag` → `transactions.tag` & `recurring.tag`.
 
 ---
 
@@ -165,15 +171,17 @@ Semua route memakai `export const dynamic = 'force-dynamic';` dan terlindungi au
 | `/api/master/types/[id]` | `PATCH` / `DELETE` | Admin | Edit jenis (`PATCH`) atau hapus/arsipkan (`DELETE`; menjaga minimal 1 jenis `in` & 1 `out` aktif). |
 | `/api/master/categories` | `GET` / `POST` | `GET` auth, `POST` Admin | Daftar & tambah kategori + sub-kategori untuk jenis mana pun. |
 | `/api/master/categories/[id]` | `PATCH` / `DELETE` | Admin | Edit kategori/sub-kategori/pindah jenis (sinkron otomatis ke transaksi lama) atau hapus/arsipkan. |
-| `/api/master/wallets` | `GET` / `POST` | `GET` auth, `POST` Admin | Daftar & tambah master dompet beserta `initialBalance`. |
-| `/api/master/wallets/[id]` | `PATCH` / `DELETE` | Admin | Edit dompet (sinkron nama ke transaksi lama) atau hapus/arsipkan. |
-| `/api/wallets/adjust` | `POST` | Auth | Penyesuaian saldo (*balance reconciliation*): buat transaksi `Penyesuaian Saldo` otomatis sesuai selisih. |
+| `/api/master/wallets` | `GET` / `POST` | `GET` auth, `POST` Admin | Daftar & tambah master dompet (mendukung tipe dompet kustom) beserta `initialBalance`. |
+| `/api/master/wallets/[id]` | `PATCH` / `DELETE` | Admin | Edit dompet (sinkron nama ke `transactions`, `recurring`, `goals`, `debts`), reorder (`move`), atau hapus/arsipkan. |
+| `/api/master/items` | `GET` / `POST` | `GET` auth, `POST` Admin | Daftar & tambah master item sistem (`wallet_type`, `saving_category`, `debt_category`, `tag`, `role_preset`). |
+| `/api/master/items/[id]` | `PATCH` / `DELETE` | Admin | Edit (sinkron nama otomatis ke koleksi terkait), reorder (`move`), atau hapus/arsipkan master item. |
+| `/api/wallets/adjust` | `POST` | Auth | Penyesuaian saldo (*balance reconciliation*): sadar `transaction_types` kustom, mendukung pilihan `txType`, `category`, `tag`, & `date`. |
 | `/api/dashboard` | `GET` | Query: `month`, `rangeMode`, `startDate`, `endDate` | Agregasi utama: `currentUser`, `users`, `transactionTypes`, `categories`, `wallets`, `walletBalances`, `availableTags`, `transactions`, `monthTransactions`, `feedTransactions`, `budgetLimit`, `categoryLimits`, `prevMonthSummary`, `trend`, `recurring`, `goals`, `debts`. |
 | `/api/analytics` | `GET` | Query: `month`, `rangeMode`, `startDate`, `endDate`, `members`, `wallet`, `category` | Analitik server-side single/multi-user & rentang tanggal kustom: KPI operasional/bills/savings, `typeBreakdown`, `categoriesByType`, `transactions` (drill-down), tren 6 siklus & per-user, arus kas kumulatif, harian, pola hari Sen–Min, Budget vs Realisasi, Top 5, kebiasaan berulang, `#Tag`, dompet, dan `insights`. |
 | `/api/personal` | `GET` | Query: `month`, `rangeMode`, `startDate`, `endDate` | Daftar seluruh person/user/role beserta ringkasan periode & statistik sepanjang waktu. |
 | `/api/personal/[memberKey]` | `GET` | Path: `slug`, Query periode | Profil keuangan lengkap 1 person: statistik all-time, KPI periode, insight, daftar transaksi, analitik lengkap + drill-down kategori, plus `goals`, `debts`, `recurring` miliknya. |
-| `/api/transactions` | `GET` / `POST` | `GET`: pagination & filter server-side (`scope`, `search`, `type`, `role`, `wallet`, `category`, `subCategory`, `tag`) | Ambil riwayat lintas bulan atau catat transaksi baru (otomatis memakai `userId`, `role`, `createdBy` akun login). |
-| `/api/transactions/[id]` | `PATCH` / `DELETE` | Auth (ownership check) | Edit (termasuk ganti jenis transaksi) atau hapus transaksi. Member terbatas pada transaksinya sendiri; Admin bebas semua. |
+| `/api/transactions` | `GET` / `POST` | `GET`: pagination & filter server-side (`scope`, `search`, `type`, `role`, `wallet`, `category`, `subCategory`, `tag`) | Ambil riwayat lintas bulan atau catat transaksi baru (User terkunci ke akun sendiri; Admin dapat memilih `asUserId` / `asRole`). |
+| `/api/transactions/[id]` | `PATCH` / `DELETE` | Auth (ownership check) | Edit (termasuk ganti jenis transaksi; Admin juga bisa memindah kepemilikan via `asUserId`/`asRole`) atau hapus transaksi. User biasa terbatas pada transaksinya sendiri; Admin bebas semua. |
 | `/api/budget` | `GET` / `PUT` | Auth | Ambil/simpan target bulanan & `categoryLimits`; mendukung `copyFromMonth`. |
 | `/api/settings` | `GET` / `PUT` | Auth | Ambil/simpan `cycleStartDay` (`1..31`). |
 | `/api/recurring` | `GET` / `POST` | Auth | Daftar & tambah template rutin (mendukung seluruh jenis kustom & sub-kategori). |

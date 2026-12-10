@@ -40,7 +40,9 @@ export async function getDb() {
       db.collection('users').createIndex({ pinLookup: 1 }, { unique: true }),
       db.collection('transaction_types').createIndex({ key: 1 }, { unique: true }),
       db.collection('categories').createIndex({ type: 1, name: 1 }, { unique: true }),
-      db.collection('wallets').createIndex({ name: 1 }, { unique: true })
+      db.collection('wallets').createIndex({ name: 1 }, { unique: true }),
+      db.collection('master_items').createIndex({ group: 1, key: 1 }, { unique: true }),
+      db.collection('master_items').createIndex({ group: 1, sortOrder: 1, name: 1 })
     ]).catch(() => {
       globalThis._mongoIndexesReady = false;
     });

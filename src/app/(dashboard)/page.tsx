@@ -41,9 +41,10 @@ import { LippoLinearProgress } from 'ui-component/extended/LippoProgress';
 import { useTracker } from 'contexts/TrackerContext';
 import EditTransactionModal, { EditTransactionPayload } from 'components/paradisa/EditTransactionModal';
 import BudgetTargetModal from 'components/paradisa/BudgetTargetModal';
+import ActorSelectorField, { buildActorValue, parseActorValue } from 'components/paradisa/ActorSelectorField';
+import QuickMasterModal, { InlineCustomizeButton, QuickMasterMode } from 'components/paradisa/QuickMasterModal';
 import {
   PeriodPreset,
-  QUICK_AMOUNTS,
   TRANSFER_CATEGORY,
   Transaction,
   TxType,
@@ -170,6 +171,7 @@ export default function OverviewPage() {
     getCategoriesForType,
     categories,
     availableTags,
+    presets,
     activeWallets,
     walletBalances,
     roleOptions,
@@ -204,8 +206,9 @@ export default function OverviewPage() {
     notify
   } = useTracker();
 
-  // Form tambah transaksi (bersih tanpa pemilih role manual — otomatis ikut sesi login)
+  // Form tambah transaksi (User otomatis terkunci ke akun sendiri; Admin punya privilege pilih "Dicatat Sebagai")
   const [formType, setFormType] = useState<TxType>('expense');
+  const [formActor, setFormActor] = useState<string>('');
   const [amountInput, setAmountInput] = useState('');
   const [category, setCategory] = useState('');
   const [subCategory, setSubCategory] = useState('');
@@ -239,9 +242,26 @@ export default function OverviewPage() {
   const [deletingTx, setDeletingTx] = useState<Transaction | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [showBudgetModal, setShowBudgetModal] = useState(false);
+  const [quickMode, setQuickMode] = useState<QuickMasterMode | null>(null);
+  const [quickCallback, setQuickCallback] = useState<((created: { key: string; name: string; type?: string }) => void) | null>(null);
+  const isAdmin = Boolean(currentUser?.isAdmin);
+
+  function openQuickMaster(
+    mode: QuickMasterMode,
+    onCreated?: (created: { key: string; name: string; type?: string }) => void
+  ) {
+    setQuickMode(mode);
+    setQuickCallback(() => onCreated || null);
+  }
 
   const feedScrollRef = useRef<HTMLDivElement | null>(null);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (currentUser && !formActor) {
+      setFormActor(buildActorValue(currentUser.id, currentUser.role, currentUser, users));
+    }
+  }, [currentUser, users, formActor]);
 
   useEffect(() => {
     if (formType === 'transfer') return;
@@ -459,7 +479,8 @@ export default function OverviewPage() {
           note: note.trim(),
           tag: tag.trim().replace(/^#+/, ''),
           wallet,
-          toWallet: formType === 'transfer' ? toWallet : ''
+          toWallet: formType === 'transfer' ? toWallet : '',
+          ...(isAdmin && formActor ? parseActorValue(formActor) : {})
         })
       });
       const data = await res.json();
@@ -1048,56 +1069,81 @@ export default function OverviewPage() {
           <Stack spacing="20px">
             <FormSection
               title="Tambah Transaksi"
-              subtitle={`Otomatis dicatat oleh ${currentUser?.name || 'Anda'} (${currentUser?.role || ''})`}
+              subtitle={
+                isAdmin
+                  ? `Privilege Admin aktif — bebas pilih dicatat atas nama siapa (default: ${currentUser?.name || 'Anda'})`
+                  : `Otomatis dicatat oleh ${currentUser?.name || 'Anda'} (${currentUser?.role || ''})`
+              }
             >
               <Box component="form" onSubmit={handleAddTransaction}>
                 <Stack spacing={2}>
-                  {/* Pemilih Jenis Transaksi (Dinamis dari Master Jenis + Transfer) */}
-                  <Stack direction="row" flexWrap="wrap" gap={0.75}>
-                    {[
-                      ...activeTransactionTypes.map((t) => ({ key: t.key, label: t.name, color: t.color })),
-                      { key: 'transfer', label: 'Transfer', color: '#2563EB' }
-                    ].map((opt) => {
-                      const active = formType === opt.key;
-                      return (
-                        <Box
-                          key={opt.key}
-                          component="button"
-                          type="button"
-                          onClick={() => handleSelectType(opt.key)}
-                          sx={{
-                            minHeight: 36,
-                            px: 1.35,
-                            py: 0.5,
-                            borderRadius: '8px',
-                            cursor: 'pointer',
-                            fontSize: '0.78rem',
-                            fontWeight: active ? 700 : 500,
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 0.75,
-                            border: `1px solid ${active ? opt.color : 'var(--color-black-400)'}`,
-                            bgcolor: active ? opt.color : 'var(--color-black-200)',
-                            color: active ? '#FFFFFF' : 'var(--color-text-primary)',
-                            transition: 'all .15s ease'
-                          }}
-                        >
+                  {isAdmin && (
+                    <ActorSelectorField
+                      label="Dicatat Sebagai (Privilege Admin)"
+                      size="small"
+                      value={formActor}
+                      onChange={setFormActor}
+                    />
+                  )}
+                  {/* Pemilih Jenis Transaksi (Dinamis dari Master Jenis + Transfer + Quick Customize) */}
+                  <Box>
+                    {isAdmin && (
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.6 }}>
+                        <Typography sx={{ fontSize: '0.75rem', fontWeight: 500, color: 'var(--color-text-secondary)' }}>
+                          Jenis Transaksi
+                        </Typography>
+                        <InlineCustomizeButton
+                          label="Jenis Baru"
+                          onClick={() => openQuickMaster('type', ({ key }) => handleSelectType(key))}
+                        />
+                      </Stack>
+                    )}
+                    <Stack direction="row" flexWrap="wrap" gap={0.75}>
+                      {[
+                        ...activeTransactionTypes.map((t) => ({ key: t.key, label: t.name, color: t.color })),
+                        { key: 'transfer', label: 'Transfer', color: '#2563EB' }
+                      ].map((opt) => {
+                        const active = formType === opt.key;
+                        return (
                           <Box
+                            key={opt.key}
+                            component="button"
+                            type="button"
+                            onClick={() => handleSelectType(opt.key)}
                             sx={{
-                              width: 7,
-                              height: 7,
-                              borderRadius: '50%',
-                              bgcolor: active ? '#FFFFFF' : opt.color,
-                              flexShrink: 0
+                              minHeight: 36,
+                              px: 1.35,
+                              py: 0.5,
+                              borderRadius: '8px',
+                              cursor: 'pointer',
+                              fontSize: '0.78rem',
+                              fontWeight: active ? 700 : 500,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 0.75,
+                              border: `1px solid ${active ? opt.color : 'var(--color-black-400)'}`,
+                              bgcolor: active ? opt.color : 'var(--color-black-200)',
+                              color: active ? '#FFFFFF' : 'var(--color-text-primary)',
+                              transition: 'all .15s ease'
                             }}
-                          />
-                          {opt.label}
-                        </Box>
-                      );
-                    })}
-                  </Stack>
+                          >
+                            <Box
+                              sx={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: '50%',
+                                bgcolor: active ? '#FFFFFF' : opt.color,
+                                flexShrink: 0
+                              }}
+                            />
+                            {opt.label}
+                          </Box>
+                        );
+                      })}
+                    </Stack>
+                  </Box>
 
-                  {/* Nominal + Quick Amount Chips */}
+                  {/* Nominal + Quick Amount Chips (Dinamis dari Master Preset) */}
                   <Box>
                     <Field
                       label="Nominal"
@@ -1109,7 +1155,7 @@ export default function OverviewPage() {
                       placeholder="50.000"
                     />
                     <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mt: 1 }}>
-                      {QUICK_AMOUNTS.map((val) => (
+                      {presets.quickAmounts.map((val) => (
                         <Chip
                           key={val}
                           size="small"
@@ -1121,7 +1167,8 @@ export default function OverviewPage() {
                             color: 'var(--color-text-primary)',
                             fontSize: '0.75rem',
                             fontWeight: 500,
-                            '&:hover': { bgcolor: 'var(--color-mahogany-200)', color: 'var(--color-mahogany-700)' }
+                            '&:hover': { bgcolor: 'var(--color-mahogany-200)', color: 'var(--color-mahogany-700)' },
+                            '&:focus, &.Mui-focusVisible': { bgcolor: 'var(--color-black-300)' }
                           }}
                         />
                       ))}
@@ -1130,76 +1177,154 @@ export default function OverviewPage() {
 
                   {/* Field Kategori / Sub-Kategori vs Transfer Dompet */}
                   {formType === 'transfer' ? (
-                    <FormRow cols={2}>
-                      <Field
-                        type="select"
-                        label="Dari Dompet"
-                        value={wallet}
-                        onChange={(e) => selectWallet(e.target.value)}
-                        options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
-                      />
-                      <Field
-                        type="select"
-                        label="Ke Dompet"
-                        value={toWallet}
-                        onChange={(e) => setToWallet(e.target.value)}
-                        options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
-                      />
-                    </FormRow>
-                  ) : (
-                    <>
+                    <Box>
+                      {isAdmin && (
+                        <Stack direction="row" justifyContent="flex-end" sx={{ mb: 0.25 }}>
+                          <InlineCustomizeButton
+                            label="Dompet Baru"
+                            onClick={() => openQuickMaster('wallet', ({ name }) => setToWallet(name))}
+                          />
+                        </Stack>
+                      )}
                       <FormRow cols={2}>
                         <Field
                           type="select"
-                          label="Kategori"
-                          value={category}
-                          onChange={(e) => {
-                            setCategory(e.target.value);
-                            setSubCategory('');
-                          }}
-                          options={currentFormCategories.map((c) => ({ value: c.name, label: c.name }))}
-                        />
-                        <Field
-                          type="select"
-                          label="Dompet"
+                          label="Dari Dompet"
                           value={wallet}
                           onChange={(e) => selectWallet(e.target.value)}
                           options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
                         />
-                      </FormRow>
-
-                      {currentFormSubs.length > 0 && (
                         <Field
                           type="select"
-                          label="Sub-Kategori (opsional)"
-                          value={subCategory}
-                          onChange={(e) => setSubCategory(e.target.value)}
-                          options={[
-                            { value: '', label: '— Tanpa Sub-Kategori —' },
-                            ...currentFormSubs.map((s) => ({ value: s, label: s }))
-                          ]}
+                          label="Ke Dompet"
+                          value={toWallet}
+                          onChange={(e) => setToWallet(e.target.value)}
+                          options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
                         />
+                      </FormRow>
+                    </Box>
+                  ) : (
+                    <>
+                      <Box>
+                        {isAdmin && (
+                          <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.25 }}>
+                            <InlineCustomizeButton
+                              label="Kategori Baru"
+                              onClick={() =>
+                                openQuickMaster('category', ({ name, type }) => {
+                                  if (type) setFormType(type);
+                                  setCategory(name);
+                                  setSubCategory('');
+                                })
+                              }
+                            />
+                            <InlineCustomizeButton
+                              label="Dompet Baru"
+                              onClick={() => openQuickMaster('wallet', ({ name }) => selectWallet(name))}
+                            />
+                          </Stack>
+                        )}
+                        <FormRow cols={2}>
+                          <Field
+                            type="select"
+                            label="Kategori"
+                            value={category}
+                            onChange={(e) => {
+                              setCategory(e.target.value);
+                              setSubCategory('');
+                            }}
+                            options={currentFormCategories.map((c) => ({ value: c.name, label: c.name }))}
+                          />
+                          <Field
+                            type="select"
+                            label="Dompet"
+                            value={wallet}
+                            onChange={(e) => selectWallet(e.target.value)}
+                            options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+                          />
+                        </FormRow>
+                      </Box>
+
+                      {(currentFormSubs.length > 0 || isAdmin) && (
+                        <Box>
+                          {isAdmin && (
+                            <Stack direction="row" justifyContent="flex-end" sx={{ mb: 0.25 }}>
+                              <InlineCustomizeButton
+                                label="Sub-Kategori Baru"
+                                onClick={() => openQuickMaster('subCategory', ({ name }) => setSubCategory(name))}
+                              />
+                            </Stack>
+                          )}
+                          {currentFormSubs.length > 0 && (
+                            <Field
+                              type="select"
+                              label="Sub-Kategori (opsional)"
+                              value={subCategory}
+                              onChange={(e) => setSubCategory(e.target.value)}
+                              options={[
+                                { value: '', label: '— Tanpa Sub-Kategori —' },
+                                ...currentFormSubs.map((s) => ({ value: s, label: s }))
+                              ]}
+                            />
+                          )}
+                        </Box>
                       )}
                     </>
                   )}
 
-                  <FormRow cols={2}>
-                    <Field
-                      label="Tanggal"
-                      required
-                      inputType="date"
-                      value={date}
-                      onChange={(e) => setDate(e.target.value)}
-                    />
-                    <Field
-                      label="Tag / Event (opsional)"
-                      prefix="#"
-                      value={tag}
-                      onChange={(e) => setTag(e.target.value.replace(/^#+/, ''))}
-                      placeholder="Liburan, Proyek..."
-                      inputProps={{ maxLength: 40 }}
-                    />
-                  </FormRow>
+                  <Box>
+                    {isAdmin && (
+                      <Stack direction="row" justifyContent="flex-end" sx={{ mb: 0.25 }}>
+                        <InlineCustomizeButton
+                          label="Tag Baru"
+                          onClick={() => openQuickMaster('tag', ({ name }) => setTag(name))}
+                        />
+                      </Stack>
+                    )}
+                    <FormRow cols={2}>
+                      <Field
+                        label="Tanggal"
+                        required
+                        inputType="date"
+                        value={date}
+                        onChange={(e) => setDate(e.target.value)}
+                      />
+                      <Field
+                        label="Tag / Event (opsional)"
+                        prefix="#"
+                        value={tag}
+                        onChange={(e) => setTag(e.target.value.replace(/^#+/, ''))}
+                        placeholder="Liburan, Proyek..."
+                        inputProps={{ maxLength: 40 }}
+                      />
+                    </FormRow>
+                    {availableTags.length > 0 && (
+                      <Stack direction="row" flexWrap="wrap" gap={0.5} sx={{ mt: 0.75 }}>
+                        {availableTags.slice(0, 8).map((t) => {
+                          const active = tag.trim().toLowerCase() === t.toLowerCase();
+                          return (
+                            <Chip
+                              key={t}
+                              size="small"
+                              clickable
+                              label={`#${t}`}
+                              onClick={() => setTag(active ? '' : t)}
+                              sx={{
+                                height: 22,
+                                fontSize: '0.7rem',
+                                bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)',
+                                color: active ? '#FFFFFF' : 'var(--color-text-secondary)',
+                                border: `1px solid ${active ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                                '&:focus, &.Mui-focusVisible': {
+                                  bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)'
+                                }
+                              }}
+                            />
+                          );
+                        })}
+                      </Stack>
+                    )}
+                  </Box>
 
                   <Field
                     label="Catatan (opsional)"
@@ -1819,8 +1944,17 @@ export default function OverviewPage() {
         }
         cancelLabel="Batal"
         confirmLabel={deleting ? 'Menghapus...' : 'Ya, Hapus'}
+        onClose={() => !deleting && setDeletingTx(null)}
         onCancel={() => !deleting && setDeletingTx(null)}
         onConfirm={confirmDeleteTx}
+      />
+
+      <QuickMasterModal
+        mode={quickMode}
+        defaultType={formType}
+        defaultCategoryName={category}
+        onClose={() => setQuickMode(null)}
+        onCreated={(created) => quickCallback?.(created)}
       />
     </>
   );

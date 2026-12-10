@@ -25,6 +25,7 @@ import {
   serializeCategory,
   serializeDebt,
   serializeGoal,
+  serializeRecurring,
   serializeTransactionType,
   serializeWallet
 } from '@/lib/serializers';
@@ -501,20 +502,10 @@ export async function GET(request, { params }) {
 
     const recurring = recurringDocs
       .filter((doc) => {
-        const m = resolveRecordMember({ role: doc.role });
+        const m = resolveRecordMember({ userId: doc.userId, role: doc.role, createdBy: doc.createdBy });
         return m.key === targetMember.key;
       })
-      .map((doc) => ({
-        id: doc._id.toString(),
-        title: doc.title || '',
-        type: String(doc.type || 'expense').trim() || 'expense',
-        amount: Math.round(Number(doc.amount) || 0),
-        category: doc.category || 'Tagihan & Utilitas',
-        subCategory: String(doc.subCategory || ''),
-        wallet: normalizeWallet(doc.wallet),
-        role: normalizeRole(doc.role, 'Anggota'),
-        dayOfMonth: Math.min(28, Math.max(1, Number(doc.dayOfMonth) || 1))
-      }));
+      .map(serializeRecurring);
 
     const insights = [];
     if (prevRange && prevOperational > 0 && operationalExpense > 0) {

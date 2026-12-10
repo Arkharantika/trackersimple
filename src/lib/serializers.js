@@ -1,14 +1,30 @@
 import {
   CAT_COLORS,
+  DEBT_CATEGORIES,
   SAVING_CATEGORIES,
   TRANSFER_CATEGORY,
   buildTypeMap,
   normalizeRole,
+  normalizeStatusType,
   normalizeWallet,
   resolveTxTypeInfo
 } from '@/lib/constants';
 
 export const VALID_WALLET_TYPES = ['cash', 'bank', 'ewallet', 'credit', 'other'];
+export const VALID_MASTER_GROUPS = ['wallet_type', 'saving_category', 'debt_category', 'tag', 'role_preset'];
+
+export function serializeMasterItem(doc) {
+  return {
+    id: doc._id.toString(),
+    group: String(doc.group || '').trim(),
+    key: String(doc.key || '').trim(),
+    name: String(doc.name || '').trim(),
+    color: String(doc.color || CAT_COLORS[0]),
+    ...(doc.statusType ? { statusType: normalizeStatusType(doc.statusType, 'info') } : {}),
+    sortOrder: Number(doc.sortOrder) || 0,
+    active: doc.active !== false
+  };
+}
 
 export function serializeTransactionType(doc) {
   const direction = doc.direction === 'in' ? 'in' : 'out';
@@ -53,10 +69,11 @@ export function serializeCategory(doc) {
 }
 
 export function serializeWallet(doc) {
+  const rawType = String(doc.type || 'other').trim().slice(0, 40) || 'other';
   return {
     id: doc._id.toString(),
     name: String(doc.name || ''),
-    type: VALID_WALLET_TYPES.includes(doc.type) ? doc.type : 'other',
+    type: rawType,
     initialBalance: Math.round(Number(doc.initialBalance) || 0),
     color: String(doc.color || CAT_COLORS[1]),
     sortOrder: Number(doc.sortOrder) || 0,
@@ -86,6 +103,8 @@ export function serializeGoal(doc) {
     currentAmount: Math.round(Number(doc.currentAmount) || 0),
     deadline: String(doc.deadline || ''),
     ownerRole: normalizeRole(doc.ownerRole, 'Anggota'),
+    userId: String(doc.userId || ''),
+    createdBy: String(doc.createdBy || doc.ownerRole || 'Anggota'),
     note: String(doc.note || ''),
     history: history.slice().reverse()
   };
@@ -109,6 +128,7 @@ export function serializeDebt(doc) {
   return {
     id: doc._id.toString(),
     type: doc.type === 'receivable' ? 'receivable' : 'payable',
+    category: String(doc.category || DEBT_CATEGORIES[0]),
     person: String(doc.person || ''),
     title: String(doc.title || ''),
     totalAmount,
@@ -117,9 +137,30 @@ export function serializeDebt(doc) {
     status,
     note: String(doc.note || ''),
     role: normalizeRole(doc.role, 'Anggota'),
+    userId: String(doc.userId || ''),
     createdBy: String(doc.createdBy || ''),
     payments: payments.slice().reverse(),
     createdAt: String(doc.createdAt || '')
+  };
+}
+
+export function serializeRecurring(doc) {
+  const type = String(doc.type || 'expense').trim() || 'expense';
+  return {
+    id: doc._id.toString(),
+    title: String(doc.title || ''),
+    type,
+    amount: Math.round(Number(doc.amount) || 0),
+    category: type === 'transfer' ? TRANSFER_CATEGORY : String(doc.category || 'Lainnya'),
+    subCategory: type === 'transfer' ? '' : String(doc.subCategory || ''),
+    wallet: normalizeWallet(doc.wallet),
+    toWallet: type === 'transfer' ? normalizeWallet(doc.toWallet) : '',
+    tag: String(doc.tag ?? 'Rutin').trim().replace(/^#+/, ''),
+    note: String(doc.note || ''),
+    role: normalizeRole(doc.role, 'Anggota'),
+    userId: String(doc.userId || ''),
+    createdBy: String(doc.createdBy || doc.role || 'Anggota'),
+    dayOfMonth: Math.min(28, Math.max(1, Number(doc.dayOfMonth) || 1))
   };
 }
 
@@ -152,7 +193,7 @@ export function computeWalletBalances(walletDocs, aggRows, transactionTypes = []
   walletDocs.forEach((w) => {
     map.set(w.name, {
       wallet: w.name,
-      type: VALID_WALLET_TYPES.includes(w.type) ? w.type : 'other',
+      type: String(w.type || 'other').trim() || 'other',
       color: String(w.color || CAT_COLORS[1]),
       initialBalance: Math.round(Number(w.initialBalance) || 0),
       totalIncome: 0,

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/auth';
+import { requireAuth, resolveActorAssignment } from '@/lib/auth';
+import { DEBT_CATEGORIES } from '@/lib/constants';
 import { serializeDebt } from '@/lib/serializers';
 
 export const dynamic = 'force-dynamic';
@@ -33,6 +34,7 @@ export async function POST(request) {
 
     const body = await request.json();
     const type = body.type === 'receivable' ? 'receivable' : 'payable';
+    const category = String(body.category || '').trim().slice(0, 50) || DEBT_CATEGORIES[0];
     const person = String(body.person || '').trim().slice(0, 60);
     const title = String(body.title || '').trim().slice(0, 100);
     const totalAmount = Math.round(Number(body.totalAmount) || 0);
@@ -53,8 +55,10 @@ export async function POST(request) {
     }
 
     const now = new Date().toISOString();
+    const actor = await resolveActorAssignment(db, user, body);
     const doc = {
       type,
+      category,
       person,
       title,
       totalAmount,
@@ -62,9 +66,10 @@ export async function POST(request) {
       dueDate,
       status: paidAmount >= totalAmount ? 'paid' : 'open',
       note,
-      role: user.role,
-      userId: user.id,
-      createdBy: user.name,
+      role: actor.role,
+      userId: actor.userId,
+      createdBy: actor.createdBy,
+      recordedBy: actor.recordedBy,
       payments: [],
       createdAt: now,
       updatedAt: now

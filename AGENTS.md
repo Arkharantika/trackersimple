@@ -17,7 +17,7 @@ Dokumen ini adalah titik masuk utama (**single source of truth**) untuk AI codin
 - **UI & Styling:** React `18.2`, TypeScript `5.3`, MUI v5 (`@mui/material@^5.15.11`), `@phosphor-icons/react`, CSS Custom Properties (`src/styles/lippoland-*.css`), font **Inter** lokal (`src/assets/fonts/inter/`).
 - **State & Notifikasi:** React Context (`TrackerContext` + `ConfigContext`), Redux Toolkit (khusus global Snackbar/Toast), SWR (menu/drawer state).
 - **Grafik:** `react-apexcharts` + `apexcharts` v4 (dinamis `ssr: false`).
-- **Backend & Database:** Next.js Route Handlers (27 route di `src/app/api/**`), MongoDB Driver (`mongodb@^6.15.0`) ke MongoDB Atlas (`paradisa_tracker`, 10 koleksi), Excel export 6-sheet via `exceljs`.
+- **Backend & Database:** Next.js Route Handlers (29 route di `src/app/api/**`), MongoDB Driver (`mongodb@^6.15.0`) ke MongoDB Atlas (`paradisa_tracker`, 11 koleksi), Excel export 6-sheet via `exceljs`.
 
 > **Peringatan Kompatibilitas Stack:** Jangan upgrade mendadak ke Next.js 15 atau React 19 tanpa memigrasikan MUI v5 (`@mui/material@5.15.x`), `react-perfect-scrollbar`, dan `react-apexcharts` terlebih dahulu.
 
@@ -29,9 +29,9 @@ Dokumen ini adalah titik masuk utama (**single source of truth**) untuk AI codin
    - Autentikasi **PIN 6 digit** (`/login`) tanpa email/password dengan sesi `HttpOnly` signed cookie (`paradisa_session`, aktif 90 hari) dan perlindungan `src/middleware.ts`.
    - PIN Admin default (`354313`) otomatis di-seed ke koleksi `users` jika belum ada akun Admin.
    - Semua API Route (`/api/**` selain `/api/auth/*`) wajib memanggil `requireAuth()` atau `requireAdmin()` dari `src/lib/auth.js`.
-   - **Hak Akses:**
-     - **Member:** Dapat melihat seluruh data keuangan keluarga, namun hanya boleh mengedit/menghapus transaksi yang dicatatnya sendiri (`canUserModifyTransaction`).
-     - **Admin:** Bebas mengedit/menghapus semua transaksi, mengelola **Manajemen User** (`/users`), dan mengelola **Master Data** (`/master-data`: Jenis Transaksi Kustom, Kategori, Sub-Kategori, Dompet).
+   - **Hak Akses (`Admin` vs `User`):**
+     - **`User` (Anggota):** Di-assign ke 1 role anggota (Suami, Istri, Anak, custom). Dapat melihat seluruh data keuangan keluarga; saat input otomatis terkunci ke akun sendiri dan hanya bisa edit/hapus transaksi miliknya (`canUserModifyTransaction`).
+     - **`Admin`:** Bebas mengedit/menghapus semua transaksi, mengelola **Manajemen User** (`/users`) & **Master Data** (`/master-data`), **serta memiliki privilege memilih "Dicatat Sebagai / Atas Nama siapa"** (`ActorSelectorField` + `resolveActorAssignment`) saat input/edit Transaksi, Template Rutin, Saving, dan Hutang/Piutang.
 2. **DILARANG Pakai Popup Native Browser**
    - Jangan pernah menggunakan `window.confirm()`, `window.alert()`, atau `window.prompt()`.
    - Wajib gunakan:
@@ -90,7 +90,7 @@ paradisa-tracker/
     │   └── paradisa.tsx             # 9 menu utama level-1 (7 umum + 2 khusus Admin)
     ├── layout/MainLayout/           # AppBar responsif, Sidebar + Drawer mobile, Breadcrumbs sub-route
     ├── components/
-    │   ├── paradisa/                # EditTransactionModal, BudgetTargetModal, SettingsModal
+    │   ├── paradisa/                # EditTransactionModal, BudgetTargetModal, SettingsModal, QuickMasterModal, ColorPickerField, ActorSelectorField
     │   └── ui-component/            # Logo ParadisaLand + komponen baku Design System (extended/)
     ├── styles/                      # 5 file CSS token & dark mode (JANGAN ditulis ulang manual)
     ├── themes/                      # ThemeCustomization & lippolandOverrides (MUI v5)
@@ -112,7 +112,7 @@ paradisa-tracker/
         │   ├── personal/[memberKey]/page.tsx # Route "/personal/[memberKey]" — Halaman Khusus 1 User (semua data)
         │   ├── master-data/page.tsx     # Route "/master-data" (Admin) — Jenis Kustom, Kategori & Sub-Kategori, Dompet
         │   └── users/page.tsx           # Route "/users" (Admin) — Manajemen User & PIN 6 digit
-        └── api/                     # 27 Route Handler Next.js (force-dynamic, terhubung ke MongoDB Atlas)
+        └── api/                     # 29 Route Handler Next.js (force-dynamic, terhubung ke MongoDB Atlas)
 ```
 
 ---
@@ -120,10 +120,11 @@ paradisa-tracker/
 ## 4. Fitur Inti yang Harus Selalu Dipertahankan
 
 1. **Login PIN 6 Digit & Manajemen User (`/login`, `/users` khusus Admin)** — pencatatan transaksi otomatis memakai akun yang login; hak edit/hapus sesuai kepemilikan.
-2. **Master Data Fleksibel (`/master-data`, khusus Admin):**
-   - **Jenis Transaksi Kustom** (`/api/master/types`: default *Pengeluaran*, *Bills / Tagihan Bulanan*, *Savings / Invest*, *Pemasukan*, dan bebas tambah/edit/arsip-hapus jenis sendiri seperti *Financial Goals*), dengan flag *Masuk Rata-rata Operasional/Hari* & *Hitung sebagai Savings*.
-   - **Kategori & Sub-Kategori** per jenis (rename atau pindah jenis otomatis menyelaraskan transaksi lama).
-   - **Dompet / Sumber Dana** beserta saldo awal.
+2. **Master Data Fleksibel & Kustomisasi Penuh (`/master-data`, khusus Admin + QuickMasterModal inline di semua form):**
+   - **Jenis Transaksi Kustom** (`/api/master/types`: default *Pengeluaran*, *Bills / Tagihan Bulanan*, *Savings / Invest*, *Pemasukan*, dan bebas tambah/edit/reorder/arsip-hapus jenis sendiri + custom color picker).
+   - **Kategori & Sub-Kategori** per jenis (rename kategori, **edit/rename & reorder sub-kategori**, pindah jenis — semuanya otomatis menyelaraskan transaksi & rutin lama).
+   - **Dompet & Tipe Dompet Kustom** (`/api/master/wallets`, `/api/master/items?group=wallet_type`): tambah/edit/reorder dompet beserta tipe dompet bebas (mis. Rekening Syariah, Investasi/RDN, Emas).
+   - **Kategori Saving, Kategori Hutang/Piutang, Tag/Event (`#Tag`), Preset Role Anggota, & Preset Nominal Cepat** (`/api/master/items`, `/api/settings`): semua item sistem dapat dikustomisasi & disinkronkan secara global.
 3. **Metrik Operasional Akurat & Saving Rate:**
    - **Rata-rata Operasional / Hari** & proyeksi akhir bulan hanya menghitung jenis dengan `includeInDailyAvg: true` (*exclude* Bills & Savings).
    - **Saving Rate** menghitung alokasi jenis `isSaving: true` sebagai tabungan (bukan konsumsi).

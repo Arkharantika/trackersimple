@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireAuth } from '@/lib/auth';
+import { requireAuth, resolveActorAssignment } from '@/lib/auth';
 import { SAVING_CATEGORIES } from '@/lib/constants';
 import { serializeGoal } from '@/lib/serializers';
 
@@ -48,6 +48,7 @@ export async function POST(request) {
     }
 
     const now = new Date().toISOString();
+    const actor = await resolveActorAssignment(db, user, body);
     const doc = {
       title,
       category,
@@ -55,9 +56,10 @@ export async function POST(request) {
       targetAmount,
       currentAmount,
       deadline,
-      ownerRole: user.role,
-      userId: user.id,
-      createdBy: user.name,
+      ownerRole: actor.role,
+      userId: actor.userId,
+      createdBy: actor.createdBy,
+      recordedBy: actor.recordedBy,
       note,
       history: [],
       createdAt: now,

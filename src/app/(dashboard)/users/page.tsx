@@ -32,6 +32,7 @@ import LippoAlert from 'ui-component/extended/LippoAlert';
 import LippoDialog from 'ui-component/extended/LippoDialog';
 import LippoAlertDialog from 'ui-component/extended/LippoAlertDialog';
 import EmptyState from 'ui-component/extended/EmptyState';
+import QuickMasterModal, { InlineCustomizeButton } from 'components/paradisa/QuickMasterModal';
 
 import { useTracker } from 'contexts/TrackerContext';
 import {
@@ -41,7 +42,6 @@ import {
   getInitials
 } from 'lib/constants';
 
-const ROLE_PRESETS = ['Suami', 'Istri', 'Anak', 'Orang Tua', 'Admin'];
 const BADGE_OPTIONS: StatusPillType[] = ['info', 'error', 'waiting', 'success', 'additional', 'neutral'];
 
 function generateRandomPin(): string {
@@ -49,7 +49,8 @@ function generateRandomPin(): string {
 }
 
 export default function UsersPage() {
-  const { currentUser, fetchDashboard, notify } = useTracker();
+  const { currentUser, rolePresets, fetchDashboard, notify } = useTracker();
+  const [quickRoleOpen, setQuickRoleOpen] = useState(false);
 
   const [userList, setUserList] = useState<AuthUser[]>([]);
   const [loadingList, setLoadingList] = useState<boolean>(true);
@@ -246,8 +247,8 @@ export default function UsersPage() {
     <>
       <PageHeader
         title="Manajemen User"
-        description="Kelola anggota keluarga, role, hak akses Admin/Member, dan PIN 6 digit login"
-        status={{ label: `${activeCount} User Aktif`, type: 'additional' }}
+        description="Kelola akun keluarga, tingkat akses Admin vs User, role anggota (Suami, Istri, Anak, Bersama, custom), dan PIN 6 digit login"
+        status={{ label: `${activeCount} Akun Aktif`, type: 'additional' }}
         actions={
           <Button
             size="small"
@@ -264,8 +265,8 @@ export default function UsersPage() {
       <FormStack>
         <LippoAlert
           severity="info"
-          title="Cara Kerja Login PIN & Hak Akses"
-          description="Setiap user memiliki PIN 6 digit unik untuk langsung masuk tanpa email. Member dapat melihat seluruh transaksi keluarga, namun hanya bisa mengedit/menghapus transaksi yang dicatatnya sendiri. Admin bebas mengelola semua transaksi, Master Data, dan User."
+          title="Sistem Akses: Admin vs User"
+          description="Akun User di-assign ke satu Role anggota (mis. Suami, Istri, Anak, dll.) dan pencatatannya otomatis atas nama dirinya sendiri (hanya bisa edit/hapus transaksi miliknya). Akun Admin memiliki kontrol penuh atas Master Data, Manajemen User, semua transaksi, serta privilege tambahan untuk memilih 'Dicatat Sebagai siapa' saat input atau edit data."
         />
 
         {loadError && <LippoAlert severity="error" title="Gagal Memuat" description={loadError} />}
@@ -349,7 +350,7 @@ export default function UsersPage() {
                               <StatusPill label={u.role} type={u.statusType || 'info'} size="small" />
                             )}
                             <StatusPill
-                              label={u.isAdmin ? 'Admin' : 'Member'}
+                              label={u.isAdmin ? 'Admin' : 'User'}
                               type={u.isAdmin ? 'additional' : 'neutral'}
                               size="small"
                               icon={u.isAdmin ? <IconShield size={12} /> : undefined}
@@ -475,65 +476,88 @@ export default function UsersPage() {
             />
           </FormRow>
 
-          {/* Preset Role Cepat */}
+          {/* Preset Role Cepat (Dinamis dari Master Data) */}
           <Box>
-            <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)', mb: 0.75 }}>
-              Pilihan Role Cepat:
-            </Typography>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                Pilihan Role Cepat (dari Master Data):
+              </Typography>
+              <InlineCustomizeButton label="Preset Baru" onClick={() => setQuickRoleOpen(true)} />
+            </Stack>
             <Stack direction="row" flexWrap="wrap" gap={0.75}>
-              {ROLE_PRESETS.map((preset) => (
+              {rolePresets.map((preset) => (
                 <Chip
-                  key={preset}
+                  key={preset.id}
                   size="small"
-                  label={preset}
+                  label={preset.name}
                   clickable
                   onClick={() => {
-                    setRole(preset);
-                    if (preset === 'Suami') setStatusType('info');
-                    else if (preset === 'Istri') setStatusType('error');
-                    else if (preset === 'Anak') setStatusType('waiting');
-                    else if (preset === 'Admin') {
-                      setStatusType('additional');
+                    setRole(preset.name);
+                    if (preset.statusType) setStatusType(preset.statusType);
+                    if (preset.name.toLowerCase() === 'admin') {
                       setIsAdmin(true);
                     }
                   }}
                   sx={{
-                    bgcolor: role.toLowerCase() === preset.toLowerCase() ? 'var(--color-mahogany-200)' : 'var(--color-black-300)',
-                    color: role.toLowerCase() === preset.toLowerCase() ? 'var(--color-mahogany-700)' : 'var(--color-text-primary)',
-                    fontWeight: 500
+                    bgcolor: role.toLowerCase() === preset.name.toLowerCase() ? 'var(--color-mahogany-200)' : 'var(--color-black-300)',
+                    color: role.toLowerCase() === preset.name.toLowerCase() ? 'var(--color-mahogany-700)' : 'var(--color-text-primary)',
+                    fontWeight: 500,
+                    '&:focus, &.Mui-focusVisible': {
+                      bgcolor: role.toLowerCase() === preset.name.toLowerCase() ? 'var(--color-mahogany-200)' : 'var(--color-black-300)'
+                    }
                   }}
                 />
               ))}
             </Stack>
           </Box>
 
-          {/* Hak Akses */}
-          <Box
-            sx={{
-              p: 1.5,
-              borderRadius: '8px',
-              bgcolor: 'var(--color-black-200)',
-              border: '1px solid var(--color-black-400)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 1.5
-            }}
-          >
-            <Box>
-              <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
-                Hak Akses Admin
-              </Typography>
-              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                Admin dapat mengelola User Management, Master Data, dan mengedit semua transaksi.
-              </Typography>
+          {/* Tingkat Hak Akses: Admin vs User */}
+          <Box>
+            <Typography sx={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--color-text-primary)', mb: 0.75 }}>
+              Tingkat Hak Akses
+            </Typography>
+            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
+              {(
+                [
+                  {
+                    admin: false,
+                    title: 'User (Anggota)',
+                    desc: 'Otomatis catat atas nama role sendiri; hanya edit transaksi miliknya.'
+                  },
+                  {
+                    admin: true,
+                    title: 'Admin (Penuh)',
+                    desc: 'Kelola Master Data & User + bebas pilih "Dicatat Sebagai siapa" di form.'
+                  }
+                ] as const
+              ).map((opt) => {
+                const active = isAdmin === opt.admin;
+                return (
+                  <Box
+                    key={opt.title}
+                    component="button"
+                    type="button"
+                    onClick={() => setIsAdmin(opt.admin)}
+                    sx={{
+                      p: 1.25,
+                      borderRadius: '8px',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      border: `1.5px solid ${active ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                      bgcolor: active ? 'var(--color-mahogany-200)' : 'var(--color-black-200)',
+                      transition: 'all .15s ease'
+                    }}
+                  >
+                    <Typography sx={{ fontSize: '0.8125rem', fontWeight: 700, color: active ? 'var(--color-mahogany-700)' : 'var(--color-text-primary)' }}>
+                      {opt.title}
+                    </Typography>
+                    <Typography sx={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)', mt: 0.25, lineHeight: 1.35 }}>
+                      {opt.desc}
+                    </Typography>
+                  </Box>
+                );
+              })}
             </Box>
-            <Switch
-              color="secondary"
-              checked={isAdmin}
-              onChange={(e) => setIsAdmin(e.target.checked)}
-              inputProps={{ 'aria-label': 'Hak Akses Admin' }}
-            />
           </Box>
 
           {/* Warna Badge Role */}
@@ -628,8 +652,15 @@ export default function UsersPage() {
         }
         cancelLabel="Batal"
         confirmLabel={deleting ? 'Menghapus...' : 'Ya, Hapus'}
+        onClose={() => !deleting && setDeletingUser(null)}
         onCancel={() => !deleting && setDeletingUser(null)}
         onConfirm={confirmDeleteUser}
+      />
+
+      <QuickMasterModal
+        mode={quickRoleOpen ? 'role_preset' : null}
+        onClose={() => setQuickRoleOpen(false)}
+        onCreated={({ name: createdRole }) => setRole(createdRole)}
       />
     </>
   );

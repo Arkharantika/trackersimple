@@ -4,12 +4,15 @@ import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
 import { getDb } from '@/lib/mongodb';
 import {
+  CAT_COLORS,
   DEFAULT_CATEGORIES_SEED,
   DEFAULT_EXTRA_CATEGORIES_SEED,
+  DEFAULT_MASTER_ITEMS_SEED,
   DEFAULT_TRANSACTION_TYPES_SEED,
   DEFAULT_WALLETS_SEED,
   normalizeRole,
-  normalizeStatusType
+  normalizeStatusType,
+  slugifyTypeKey
 } from '@/lib/constants';
 
 export const SESSION_COOKIE_NAME = 'paradisa_session';
@@ -233,6 +236,74 @@ export async function ensureSeedData(db) {
         if (err?.code !== 11000) throw err;
       }
     }
+
+    // 5. Seed master_items per grup secara non-destruktif (wallet_type, saving_category, debt_category, role_preset)
+    const groupsToSeed = ['wallet_type', 'saving_category', 'debt_category', 'role_preset'];
+    for (const grp of groupsToSeed) {
+      const grpCount = await db.collection('master_items').countDocuments({ group: grp });
+      if (grpCount === 0) {
+        const seedDocs = DEFAULT_MASTER_ITEMS_SEED.filter((item) => item.group === grp).map((item) => ({
+          ...item,
+          active: true,
+          createdAt: now,
+          updatedAt: now
+        }));
+
+        // Gabungkan kategori saving/role kustom yang mungkin sudah ada di DB eksisting
+        if (grp === 'saving_category') {
+          const existingGoalCats = await db.collection('goals').distinct('category', { category: { $nin: ['', null] } });
+          const seen = new Set(seedDocs.map((d) => d.name.toLowerCase()));
+          let order = seedDocs.length;
+          existingGoalCats.forEach((c) => {
+            const name = String(c || '').trim().slice(0, 50);
+            if (name && !seen.has(name.toLowerCase())) {
+              seen.add(name.toLowerCase());
+              order += 1;
+              seedDocs.push({
+                group: 'saving_category',
+                key: `${slugifyTypeKey(name)}_${order}`,
+                name,
+                color: CAT_COLORS[order % CAT_COLORS.length],
+                sortOrder: order,
+                active: true,
+                createdAt: now,
+                updatedAt: now
+              });
+            }
+          });
+        } else if (grp === 'role_preset') {
+          const existingUsers = await db.collection('users').find({}).project({ role: 1, statusType: 1 }).toArray();
+          const seen = new Set(seedDocs.map((d) => d.name.toLowerCase()));
+          let order = seedDocs.length;
+          existingUsers.forEach((u) => {
+            const name = String(u.role || '').trim().slice(0, 30);
+            if (name && !seen.has(name.toLowerCase())) {
+              seen.add(name.toLowerCase());
+              order += 1;
+              seedDocs.push({
+                group: 'role_preset',
+                key: `${slugifyTypeKey(name)}_${order}`,
+                name,
+                color: CAT_COLORS[order % CAT_COLORS.length],
+                statusType: normalizeStatusType(u.statusType, 'info'),
+                sortOrder: order,
+                active: true,
+                createdAt: now,
+                updatedAt: now
+              });
+            }
+          });
+        }
+
+        if (seedDocs.length > 0) {
+          try {
+            await db.collection('master_items').insertMany(seedDocs, { ordered: false });
+          } catch (err) {
+            if (err?.code !== 11000) throw err;
+          }
+        }
+      }
+    }
   })().catch((err) => {
     globalThis._paradisaSeedPromise = null;
     throw err;
@@ -288,6 +359,85 @@ export async function requireAdmin(dbArg) {
     };
   }
   return auth;
+}
+
+/**
+ * Menentukan pemilik/identitas pencatatan (userId, role, createdBy, recordedBy):
+ * - User biasa (non-Admin): SELALU terkunci ke akun login sendiri (tidak bisa override).
+ * - Admin: memiliki privilege memilih "Sebagai / Atas Nama" user terdaftar (asUserId)
+ *   maupun role kustom (asRole) agar laporan Analitik & Data Per Person 100% akurat.
+ */
+export async function resolveActorAssignment(db, currentUser, body, existingDoc = null) {
+  const fallback = existingDoc
+    ? {
+        userId: String(existingDoc.userId || ''),
+        role: normalizeRole(existingDoc.role || existingDoc.ownerRole, currentUser.role),
+        createdBy: String(existingDoc.createdBy || existingDoc.role || existingDoc.ownerRole || currentUser.name),
+        recordedBy: String(existingDoc.recordedBy || currentUser.name)
+      }
+    : {
+        userId: currentUser.id,
+        role: currentUser.role,
+        createdBy: currentUser.name,
+        recordedBy: currentUser.name
+      };
+
+  if (!currentUser?.isAdmin) {
+    return fallback;
+  }
+
+  const hasExplicitUser = body?.asUserId !== undefined;
+  const hasExplicitRole = body?.asRole !== undefined;
+  if (!hasExplicitUser && !hasExplicitRole) {
+    return fallback;
+  }
+
+  const rawUserId = String(body?.asUserId || '').trim();
+  const rawRole = String(body?.asRole || '').trim();
+
+  if (rawUserId && ObjectId.isValid(rawUserId)) {
+    const targetDoc = await db.collection('users').findOne({ _id: new ObjectId(rawUserId) });
+    if (targetDoc) {
+      const targetUser = serializeUser(targetDoc);
+      return {
+        userId: targetUser.id,
+        role: targetUser.role,
+        createdBy: targetUser.name,
+        recordedBy: currentUser.name
+      };
+    }
+  }
+
+  if (rawRole) {
+    const cleanRole = normalizeRole(rawRole, currentUser.role);
+    // Jika tidak memilih userId spesifik, cek apakah role hanya cocok dengan tepat 1 user aktif jika asUserId tidak sengaja dikosongkan
+    if (!hasExplicitUser) {
+      const matchedUsers = await db
+        .collection('users')
+        .find({
+          active: { $ne: false },
+          role: { $regex: `^${cleanRole.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' }
+        })
+        .toArray();
+      if (matchedUsers.length === 1) {
+        const targetUser = serializeUser(matchedUsers[0]);
+        return {
+          userId: targetUser.id,
+          role: targetUser.role,
+          createdBy: targetUser.name,
+          recordedBy: currentUser.name
+        };
+      }
+    }
+    return {
+      userId: '',
+      role: cleanRole,
+      createdBy: cleanRole,
+      recordedBy: currentUser.name
+    };
+  }
+
+  return fallback;
 }
 
 // Rate limiter sederhana in-memory untuk mencegah brute-force PIN

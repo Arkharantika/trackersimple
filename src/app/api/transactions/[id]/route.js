@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { ObjectId } from 'mongodb';
-import { requireAuth } from '@/lib/auth';
+import { requireAuth, resolveActorAssignment } from '@/lib/auth';
 import { TRANSFER_CATEGORY, normalizeRole, normalizeWallet } from '@/lib/constants';
 
 export const dynamic = 'force-dynamic';
@@ -72,7 +72,8 @@ export async function PATCH(request, { params }) {
       }
     }
 
-    // Pertahankan pemilik asli transaksi (tidak perlu ganti role manual saat edit)
+    // User biasa mempertahankan pemilik asli; Admin dapat memindahkan kepemilikan (asUserId / asRole)
+    const actor = await resolveActorAssignment(db, user, body, existing);
     const updateFields = {
       date,
       month: date.slice(0, 7),
@@ -84,6 +85,10 @@ export async function PATCH(request, { params }) {
       tag,
       wallet,
       toWallet,
+      role: actor.role,
+      userId: actor.userId,
+      createdBy: actor.createdBy,
+      recordedBy: actor.recordedBy,
       updatedAt: new Date().toISOString()
     };
 

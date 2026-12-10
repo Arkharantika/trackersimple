@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Checkbox from '@mui/material/Checkbox';
@@ -12,6 +13,8 @@ import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import {
+  ArrowRight as IconArrowRight,
+  Check as IconCheckSimple,
   CheckCircle as IconCheck,
   ClockCounterClockwise as IconHistory,
   Handshake as IconDebt,
@@ -19,7 +22,9 @@ import {
   PencilSimple as IconPencil,
   Plus as IconPlus,
   Repeat as IconRepeat,
-  Trash as IconTrash
+  Sliders as IconSliders,
+  Trash as IconTrash,
+  X as IconClose
 } from '@phosphor-icons/react';
 
 import PageHeader from 'ui-component/extended/PageHeader';
@@ -32,14 +37,20 @@ import LippoDialog from 'ui-component/extended/LippoDialog';
 import LippoAlertDialog from 'ui-component/extended/LippoAlertDialog';
 import LippoAlert from 'ui-component/extended/LippoAlert';
 import { LippoLinearProgress } from 'ui-component/extended/LippoProgress';
+import ActorSelectorField, { buildActorValue, parseActorValue } from 'components/paradisa/ActorSelectorField';
+import QuickMasterModal, { InlineCustomizeButton, QuickMasterMode } from 'components/paradisa/QuickMasterModal';
 
 import { useTracker } from 'contexts/TrackerContext';
 import {
-  CategoryType,
+  DEBT_CATEGORIES,
   DebtItem,
+  DebtPayment,
   DebtType,
   RecurringItem,
+  TRANSFER_CATEGORY,
+  TxType,
   diffDaysFromToday,
+  formatCompactRupiah,
   formatDateDisplay,
   formatNumericInput,
   formatRupiah,
@@ -54,11 +65,15 @@ type PageTab = 'debts' | 'recurring';
 
 export default function HutangRutinPage() {
   const {
+    currentUser,
     users,
     activeTransactionTypes,
     getCategoriesForType,
     getTypeInfo,
     activeWallets,
+    debtCategories,
+    availableTags,
+    presets,
     getSubCategoriesFor,
     month,
     cycleStartDay,
@@ -71,13 +86,37 @@ export default function HutangRutinPage() {
     notify
   } = useTracker();
 
+  const isAdmin = Boolean(currentUser?.isAdmin);
   const [activeTab, setActiveTab] = useState<PageTab>('debts');
+
+  // Quick Master Modal state
+  const [quickMode, setQuickMode] = useState<QuickMasterMode | null>(null);
+  const [quickDefaultType, setQuickDefaultType] = useState<string>('');
+  const [quickDefaultCat, setQuickDefaultCat] = useState<string>('');
+  const [quickCallback, setQuickCallback] = useState<((created: { key: string; name: string; type?: string }) => void) | null>(null);
+
+  function openQuickMaster(
+    mode: QuickMasterMode,
+    opts?: {
+      defaultType?: string;
+      defaultCat?: string;
+      onCreated?: (created: { key: string; name: string; type?: string }) => void;
+    }
+  ) {
+    setQuickMode(mode);
+    setQuickDefaultType(opts?.defaultType || '');
+    setQuickDefaultCat(opts?.defaultCat || '');
+    setQuickCallback(() => opts?.onCreated || null);
+  }
 
   // ==================== STATE HUTANG & PIUTANG ==================== //
   const [debtFilter, setDebtFilter] = useState<'all' | 'payable' | 'receivable' | 'open' | 'paid'>('all');
+  const [debtCatFilter, setDebtCatFilter] = useState<string>('all');
   const [debtModalOpen, setDebtModalOpen] = useState(false);
   const [editingDebt, setEditingDebt] = useState<DebtItem | null>(null);
   const [dType, setDType] = useState<DebtType>('payable');
+  const [dCategory, setDCategory] = useState<string>(DEBT_CATEGORIES[0]);
+  const [dActor, setDActor] = useState<string>('');
   const [dPerson, setDPerson] = useState('');
   const [dTitle, setDTitle] = useState('');
   const [dTotal, setDTotal] = useState('');
@@ -87,26 +126,42 @@ export default function HutangRutinPage() {
   const [savingDebt, setSavingDebt] = useState(false);
   const [debtError, setDebtError] = useState('');
 
-  // Modal Cicilan / Pelunasan
+  // Modal Cicilan / Pelunasan (dengan opsi transaksi kustom)
   const [payDebt, setPayDebt] = useState<DebtItem | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payWallet, setPayWallet] = useState('');
   const [payDate, setPayDate] = useState(() => getTodayDate());
   const [payNote, setPayNote] = useState('');
   const [payRecordTx, setPayRecordTx] = useState(true);
+  const [payTxType, setPayTxType] = useState<string>('bills');
+  const [payTxCategory, setPayTxCategory] = useState<string>('');
+  const [payTxSubCategory, setPayTxSubCategory] = useState<string>('');
+  const [payTxTag, setPayTxTag] = useState<string>('Hutang');
+  const [payActor, setPayActor] = useState<string>('');
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState('');
 
-  // Modal Riwayat Cicilan
-  const [historyDebt, setHistoryDebt] = useState<DebtItem | null>(null);
+  // Modal Riwayat Cicilan (bisa edit & hapus tiap pembayaran)
+  const [historyDebtId, setHistoryDebtId] = useState<string>('');
+  const [editingPaymentId, setEditingPaymentId] = useState<string>('');
+  const [editPayAmount, setEditPayAmount] = useState('');
+  const [editPayDate, setEditPayDate] = useState('');
+  const [editPayWallet, setEditPayWallet] = useState('');
+  const [editPayNote, setEditPayNote] = useState('');
+  const [savingPaymentEdit, setSavingPaymentEdit] = useState(false);
+  const [deletePaymentTarget, setDeletePaymentTarget] = useState<{ debt: DebtItem; payment: DebtPayment } | null>(null);
 
-  // ==================== STATE TAGIHAN RUTIN ==================== //
+  // ==================== STATE TAGIHAN RUTIN (SETARA RINGKASAN & INPUT) ==================== //
   const [recTitle, setRecTitle] = useState('');
-  const [recType, setRecType] = useState<CategoryType>('expense');
+  const [recType, setRecType] = useState<TxType>('bills');
+  const [recActor, setRecActor] = useState<string>('');
   const [recAmount, setRecAmount] = useState('');
-  const [recCategory, setRecCategory] = useState('Tagihan & Utilitas');
+  const [recCategory, setRecCategory] = useState('');
   const [recSubCategory, setRecSubCategory] = useState('');
   const [recWallet, setRecWallet] = useState('');
+  const [recToWallet, setRecToWallet] = useState('');
+  const [recTag, setRecTag] = useState('Rutin');
+  const [recNote, setRecNote] = useState('');
   const [recDay, setRecDay] = useState('1');
   const [savingRec, setSavingRec] = useState(false);
   const [loggingRecId, setLoggingRecId] = useState('');
@@ -114,11 +169,15 @@ export default function HutangRutinPage() {
   // Modal Edit Template Rutin
   const [editingRec, setEditingRec] = useState<RecurringItem | null>(null);
   const [editRecTitle, setEditRecTitle] = useState('');
-  const [editRecType, setEditRecType] = useState<CategoryType>('expense');
+  const [editRecType, setEditRecType] = useState<TxType>('bills');
+  const [editRecActor, setEditRecActor] = useState<string>('');
   const [editRecAmount, setEditRecAmount] = useState('');
   const [editRecCategory, setEditRecCategory] = useState('');
   const [editRecSubCategory, setEditRecSubCategory] = useState('');
   const [editRecWallet, setEditRecWallet] = useState('');
+  const [editRecToWallet, setEditRecToWallet] = useState('');
+  const [editRecTag, setEditRecTag] = useState('');
+  const [editRecNote, setEditRecNote] = useState('');
   const [editRecDay, setEditRecDay] = useState('1');
   const [updatingRec, setUpdatingRec] = useState(false);
 
@@ -127,33 +186,94 @@ export default function HutangRutinPage() {
   const [deleteRecTarget, setDeleteRecTarget] = useState<RecurringItem | null>(null);
   const [deleting, setDeleting] = useState(false);
 
+  const historyDebt = useMemo(
+    () => (historyDebtId ? debts.find((d) => d.id === historyDebtId) || null : null),
+    [debts, historyDebtId]
+  );
+
+  useEffect(() => {
+    if (currentUser && !recActor) {
+      setRecActor(buildActorValue(currentUser.id, currentUser.role, currentUser, users));
+    }
+  }, [currentUser, users, recActor]);
+
+  // Pastikan recType valid mengikuti activeTransactionTypes
+  useEffect(() => {
+    if (recType === 'transfer') return;
+    if (activeTransactionTypes.length > 0 && !activeTransactionTypes.some((t) => t.key === recType)) {
+      const preferred = activeTransactionTypes.find((t) => t.key === 'bills') || activeTransactionTypes[0];
+      setRecType(preferred.key);
+    }
+  }, [activeTransactionTypes, recType]);
+
   useEffect(() => {
     if (activeWallets.length > 0 && !recWallet) {
       setRecWallet(activeWallets.find((w) => w.type === 'bank')?.name || activeWallets[0].name);
     }
   }, [activeWallets, recWallet]);
 
+  useEffect(() => {
+    if (activeWallets.length < 2) return;
+    if (!recToWallet || recToWallet === recWallet || !activeWallets.some((w) => w.name === recToWallet)) {
+      const other = activeWallets.find((w) => w.name !== recWallet);
+      if (other) setRecToWallet(other.name);
+    }
+  }, [activeWallets, recWallet, recToWallet]);
+
   const recCategories = useMemo(
-    () => getCategoriesForType(recType),
+    () => (recType === 'transfer' ? [] : getCategoriesForType(recType)),
     [recType, getCategoriesForType]
   );
 
   useEffect(() => {
+    if (recType === 'transfer') return;
     if (recCategories.length > 0 && !recCategories.some((c) => c.name === recCategory)) {
       setRecCategory(recCategories[0].name);
       setRecSubCategory('');
     }
-  }, [recCategories, recCategory]);
+  }, [recType, recCategories, recCategory]);
 
-  const recSubs = useMemo(() => getSubCategoriesFor(recType, recCategory), [recType, recCategory, getSubCategoriesFor]);
+  const recSubs = useMemo(
+    () => (recType === 'transfer' ? [] : getSubCategoriesFor(recType, recCategory)),
+    [recType, recCategory, getSubCategoriesFor]
+  );
+
   const editRecCategories = useMemo(
-    () => getCategoriesForType(editRecType),
+    () => (editRecType === 'transfer' ? [] : getCategoriesForType(editRecType)),
     [editRecType, getCategoriesForType]
   );
+
   const editRecSubs = useMemo(
-    () => getSubCategoriesFor(editRecType, editRecCategory),
+    () => (editRecType === 'transfer' ? [] : getSubCategoriesFor(editRecType, editRecCategory)),
     [editRecType, editRecCategory, getSubCategoriesFor]
   );
+
+  const payTxTypeOptions = useMemo(() => {
+    if (!payDebt) return activeTransactionTypes;
+    const neededDir = payDebt.type === 'payable' ? 'out' : 'in';
+    const matching = activeTransactionTypes.filter((t) => t.direction === neededDir);
+    return matching.length > 0 ? matching : activeTransactionTypes;
+  }, [payDebt, activeTransactionTypes]);
+
+  const payTxCategories = useMemo(
+    () => getCategoriesForType(payTxType),
+    [payTxType, getCategoriesForType]
+  );
+
+  const payTxSubs = useMemo(
+    () => getSubCategoriesFor(payTxType, payTxCategory),
+    [payTxType, payTxCategory, getSubCategoriesFor]
+  );
+
+  const allDebtCategoryOptions = useMemo(() => {
+    const names = debtCategories.map((c) => c.name);
+    debts.forEach((d) => {
+      if (d.category && !names.some((n) => n.toLowerCase() === d.category.toLowerCase())) {
+        names.push(d.category);
+      }
+    });
+    return names.length > 0 ? names : DEBT_CATEGORIES;
+  }, [debtCategories, debts]);
 
   const loggedRecurringIds = useMemo(() => {
     const set = new Set<string>();
@@ -165,18 +285,21 @@ export default function HutangRutinPage() {
 
   const filteredDebts = useMemo(() => {
     return debts.filter((d) => {
-      if (debtFilter === 'payable') return d.type === 'payable';
-      if (debtFilter === 'receivable') return d.type === 'receivable';
-      if (debtFilter === 'open') return d.status === 'open';
-      if (debtFilter === 'paid') return d.status === 'paid';
+      if (debtFilter === 'payable' && d.type !== 'payable') return false;
+      if (debtFilter === 'receivable' && d.type !== 'receivable') return false;
+      if (debtFilter === 'open' && d.status !== 'open') return false;
+      if (debtFilter === 'paid' && d.status !== 'paid') return false;
+      if (debtCatFilter !== 'all' && d.category !== debtCatFilter) return false;
       return true;
     });
-  }, [debts, debtFilter]);
+  }, [debts, debtFilter, debtCatFilter]);
 
   // ==================== HANDLERS HUTANG / PIUTANG ==================== //
   function openCreateDebt(type: DebtType = 'payable') {
     setEditingDebt(null);
     setDType(type);
+    setDCategory(allDebtCategoryOptions[0] || DEBT_CATEGORIES[0]);
+    setDActor(buildActorValue(currentUser?.id, currentUser?.role, currentUser, users));
     setDPerson('');
     setDTitle('');
     setDTotal('');
@@ -190,6 +313,8 @@ export default function HutangRutinPage() {
   function openEditDebt(item: DebtItem) {
     setEditingDebt(item);
     setDType(item.type);
+    setDCategory(item.category || allDebtCategoryOptions[0] || DEBT_CATEGORIES[0]);
+    setDActor(buildActorValue(item.userId, item.role, currentUser, users));
     setDPerson(item.person);
     setDTitle(item.title);
     setDTotal(formatNumericInput(item.totalAmount));
@@ -202,12 +327,29 @@ export default function HutangRutinPage() {
 
   function openPayModal(item: DebtItem) {
     const remain = Math.max(0, item.totalAmount - item.paidAmount);
+    const isPayable = item.type === 'payable';
+    const preferredType = isPayable
+      ? activeTransactionTypes.find((t) => t.key === 'bills') ||
+        activeTransactionTypes.find((t) => t.direction === 'out' && !t.includeInDailyAvg && !t.isSaving) ||
+        activeTransactionTypes.find((t) => t.direction === 'out')
+      : activeTransactionTypes.find((t) => t.direction === 'in');
+    const chosenTypeKey = preferredType?.key || (isPayable ? 'bills' : 'income');
+    const cats = getCategoriesForType(chosenTypeKey);
+    const preferredCat = isPayable
+      ? cats.find((c) => /cicilan|hutang|kredit/i.test(c.name)) || cats[0]
+      : cats.find((c) => /lainnya|piutang/i.test(c.name)) || cats[0];
+
     setPayDebt(item);
     setPayAmount(formatNumericInput(remain));
     setPayWallet(defaultWallet || activeWallets[0]?.name || '');
     setPayDate(getTodayDate());
     setPayNote('');
     setPayRecordTx(true);
+    setPayTxType(chosenTypeKey);
+    setPayTxCategory(preferredCat?.name || (isPayable ? 'Cicilan & Kredit' : 'Lainnya'));
+    setPayTxSubCategory('');
+    setPayTxTag(isPayable ? 'Hutang' : 'Piutang');
+    setPayActor(buildActorValue(item.userId, item.role, currentUser, users));
     setPayError('');
   }
 
@@ -223,19 +365,22 @@ export default function HutangRutinPage() {
     setSavingDebt(true);
     setDebtError('');
     try {
+      const payload = {
+        type: dType,
+        category: dCategory.trim() || allDebtCategoryOptions[0] || DEBT_CATEGORIES[0],
+        person: dPerson.trim(),
+        title: dTitle.trim(),
+        totalAmount,
+        paidAmount,
+        dueDate: dDueDate,
+        note: dNote.trim(),
+        ...(isAdmin && dActor ? parseActorValue(dActor) : {})
+      };
       if (editingDebt) {
         const res = await fetch(`/api/debts/${editingDebt.id}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: dType,
-            person: dPerson.trim(),
-            title: dTitle.trim(),
-            totalAmount,
-            paidAmount,
-            dueDate: dDueDate,
-            note: dNote.trim()
-          })
+          body: JSON.stringify(payload)
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Gagal memperbarui catatan.');
@@ -244,15 +389,7 @@ export default function HutangRutinPage() {
         const res = await fetch('/api/debts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            type: dType,
-            person: dPerson.trim(),
-            title: dTitle.trim(),
-            totalAmount,
-            paidAmount,
-            dueDate: dDueDate,
-            note: dNote.trim()
-          })
+          body: JSON.stringify(payload)
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Gagal menyimpan catatan.');
@@ -286,7 +423,12 @@ export default function HutangRutinPage() {
           wallet: payWallet,
           date: payDate,
           note: payNote.trim(),
-          recordTransaction: payRecordTx
+          recordTransaction: payRecordTx,
+          txType: payTxType,
+          txCategory: payTxCategory,
+          txSubCategory: payTxSubCategory,
+          txTag: payTxTag.trim().replace(/^#+/, ''),
+          ...(isAdmin && payActor ? parseActorValue(payActor) : {})
         })
       });
       const data = await res.json();
@@ -304,6 +446,67 @@ export default function HutangRutinPage() {
       setPayError(err?.message || 'Gagal mencatat pembayaran.');
     } finally {
       setPaying(false);
+    }
+  }
+
+  function startEditPayment(p: DebtPayment) {
+    setEditingPaymentId(p.id);
+    setEditPayAmount(formatNumericInput(p.amount));
+    setEditPayDate(p.date || getTodayDate());
+    setEditPayWallet(p.wallet || activeWallets[0]?.name || '');
+    setEditPayNote(p.note || '');
+  }
+
+  async function handleSavePaymentEdit(debtId: string, paymentId: string) {
+    if (savingPaymentEdit) return;
+    const amt = parseNumericInput(editPayAmount);
+    if (amt <= 0) {
+      notify('Nominal pembayaran harus lebih dari Rp 0.', 'error');
+      return;
+    }
+    setSavingPaymentEdit(true);
+    try {
+      const res = await fetch(`/api/debts/${debtId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          editPaymentId: paymentId,
+          amount: amt,
+          date: editPayDate,
+          wallet: editPayWallet,
+          note: editPayNote.trim()
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal mengubah riwayat pembayaran.');
+      setEditingPaymentId('');
+      await fetchDashboard({}, true);
+      notify('Riwayat pembayaran diperbarui.', 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Gagal mengubah riwayat pembayaran.', 'error');
+    } finally {
+      setSavingPaymentEdit(false);
+    }
+  }
+
+  async function confirmDeletePayment() {
+    if (!deletePaymentTarget || deleting) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/debts/${deletePaymentTarget.debt.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deletePaymentId: deletePaymentTarget.payment.id })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus riwayat pembayaran.');
+      setDeletePaymentTarget(null);
+      await fetchDashboard({}, true);
+      notify('Riwayat pembayaran dihapus dan sisa hutang disesuaikan.', 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Gagal menghapus riwayat pembayaran.', 'error');
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -325,8 +528,16 @@ export default function HutangRutinPage() {
   }
 
   // ==================== HANDLERS TAGIHAN RUTIN ==================== //
-  function handleRecTypeChange(nextType: CategoryType) {
+  function handleRecTypeChange(nextType: TxType) {
     setRecType(nextType);
+    if (nextType === 'transfer') {
+      setRecSubCategory('');
+      if (!recToWallet || recToWallet === recWallet) {
+        const other = activeWallets.find((w) => w.name !== recWallet);
+        if (other) setRecToWallet(other.name);
+      }
+      return;
+    }
     const list = getCategoriesForType(nextType);
     if (!list.some((c) => c.name === recCategory)) {
       setRecCategory(list[0]?.name || 'Lainnya');
@@ -338,10 +549,14 @@ export default function HutangRutinPage() {
     setEditingRec(item);
     setEditRecTitle(item.title);
     setEditRecType(item.type);
+    setEditRecActor(buildActorValue(item.userId, item.role, currentUser, users));
     setEditRecAmount(formatNumericInput(item.amount));
-    setEditRecCategory(item.category);
-    setEditRecSubCategory(item.subCategory || '');
+    setEditRecCategory(item.type === 'transfer' ? TRANSFER_CATEGORY : item.category);
+    setEditRecSubCategory(item.type === 'transfer' ? '' : item.subCategory || '');
     setEditRecWallet(item.wallet);
+    setEditRecToWallet(item.toWallet || activeWallets.find((w) => w.name !== item.wallet)?.name || '');
+    setEditRecTag(item.tag || '');
+    setEditRecNote(item.note || '');
     setEditRecDay(String(item.dayOfMonth || 1));
   }
 
@@ -353,6 +568,12 @@ export default function HutangRutinPage() {
       notify('Isi nama dan nominal tagihan rutin terlebih dahulu.', 'error');
       return;
     }
+    if (recType === 'transfer') {
+      if (!recToWallet || recToWallet === recWallet) {
+        notify('Pilih dompet asal dan tujuan yang berbeda untuk transfer rutin.', 'error');
+        return;
+      }
+    }
 
     setSavingRec(true);
     try {
@@ -363,10 +584,14 @@ export default function HutangRutinPage() {
           title: recTitle.trim(),
           type: recType,
           amount,
-          category: recCategory,
-          subCategory: recSubCategory,
+          category: recType === 'transfer' ? TRANSFER_CATEGORY : recCategory,
+          subCategory: recType === 'transfer' ? '' : recSubCategory,
           wallet: recWallet || activeWallets[0]?.name || 'Transfer Bank',
-          dayOfMonth: Number(recDay) || 1
+          toWallet: recType === 'transfer' ? recToWallet : '',
+          tag: recTag.trim().replace(/^#+/, ''),
+          note: recNote.trim(),
+          dayOfMonth: Number(recDay) || 1,
+          ...(isAdmin && recActor ? parseActorValue(recActor) : {})
         })
       });
       const data = await res.json();
@@ -374,6 +599,7 @@ export default function HutangRutinPage() {
       setRecTitle('');
       setRecAmount('');
       setRecSubCategory('');
+      setRecNote('');
       await fetchDashboard({}, true);
       notify('Template transaksi rutin ditambahkan.', 'success');
     } catch (err: any) {
@@ -390,6 +616,11 @@ export default function HutangRutinPage() {
       notify('Nama dan nominal tagihan rutin harus valid.', 'error');
       return;
     }
+    if (editRecType === 'transfer' && (!editRecToWallet || editRecToWallet === editRecWallet)) {
+      notify('Pilih dompet asal dan tujuan yang berbeda untuk transfer rutin.', 'error');
+      return;
+    }
+
     setUpdatingRec(true);
     try {
       const res = await fetch(`/api/recurring/${editingRec.id}`, {
@@ -399,10 +630,14 @@ export default function HutangRutinPage() {
           title: editRecTitle.trim(),
           type: editRecType,
           amount,
-          category: editRecCategory,
-          subCategory: editRecSubCategory,
+          category: editRecType === 'transfer' ? TRANSFER_CATEGORY : editRecCategory,
+          subCategory: editRecType === 'transfer' ? '' : editRecSubCategory,
           wallet: editRecWallet,
-          dayOfMonth: Number(editRecDay) || 1
+          toWallet: editRecType === 'transfer' ? editRecToWallet : '',
+          tag: editRecTag.trim().replace(/^#+/, ''),
+          note: editRecNote.trim(),
+          dayOfMonth: Number(editRecDay) || 1,
+          ...(isAdmin && editRecActor ? parseActorValue(editRecActor) : {})
         })
       });
       const data = await res.json();
@@ -428,13 +663,15 @@ export default function HutangRutinPage() {
         body: JSON.stringify({
           type: item.type,
           amount: item.amount,
-          category: item.category,
-          subCategory: item.subCategory || '',
+          category: item.type === 'transfer' ? TRANSFER_CATEGORY : item.category,
+          subCategory: item.type === 'transfer' ? '' : item.subCategory || '',
           wallet: item.wallet,
+          toWallet: item.type === 'transfer' ? item.toWallet || '' : '',
           date,
-          note: `${item.title} (Rutin)`,
-          tag: 'Rutin',
-          recurringId: item.id
+          note: item.note || `${item.title} (Rutin)`,
+          tag: item.tag || '',
+          recurringId: item.id,
+          ...(isAdmin ? { asUserId: item.userId || '', asRole: item.role || '' } : {})
         })
       });
       const data = await res.json();
@@ -465,23 +702,45 @@ export default function HutangRutinPage() {
     }
   }
 
+  const allRecurringTypeOptions = useMemo(
+    () => [
+      ...activeTransactionTypes.map((t) => ({ key: t.key, label: t.name, color: t.color })),
+      { key: 'transfer', label: 'Transfer', color: '#2563EB' }
+    ],
+    [activeTransactionTypes]
+  );
+
   return (
     <>
       <PageHeader
         title="Hutang & Tagihan Rutin"
-        description="Kelola catatan hutang-piutang (cicilan & jatuh tempo) serta template tagihan rutin bulanan 1-klik"
+        description="Kelola catatan hutang-piutang (kategori, cicilan & jatuh tempo) serta template transaksi rutin bulanan 1-klik"
         actions={
-          activeTab === 'debts' ? (
-            <Button
-              size="small"
-              variant="contained"
-              color="secondary"
-              startIcon={<IconPlus size={15} />}
-              onClick={() => openCreateDebt('payable')}
-            >
-              Catat Hutang / Piutang
-            </Button>
-          ) : undefined
+          <Stack direction="row" spacing={1} flexWrap="wrap">
+            {isAdmin && (
+              <Button
+                component={Link}
+                href={activeTab === 'debts' ? '/master-data?tab=saving-debt' : '/master-data?tab=types'}
+                size="small"
+                variant="outlined"
+                color="secondary"
+                startIcon={<IconSliders size={14} />}
+              >
+                Kelola Master
+              </Button>
+            )}
+            {activeTab === 'debts' && (
+              <Button
+                size="small"
+                variant="contained"
+                color="secondary"
+                startIcon={<IconPlus size={15} />}
+                onClick={() => openCreateDebt('payable')}
+              >
+                Catat Hutang / Piutang
+              </Button>
+            )}
+          </Stack>
         }
       />
 
@@ -550,9 +809,9 @@ export default function HutangRutinPage() {
 
             <FormSection
               title="Daftar Hutang & Piutang"
-              subtitle="Mendukung cicilan sebagian maupun pelunasan penuh, serta sinkron otomatis dengan saldo dompet."
+              subtitle="Mendukung kategori kustom, cicilan sebagian/penuh dengan jenis & kategori transaksi pilihan sendiri, serta edit riwayat cicilan."
               actions={
-                <Stack direction="row" flexWrap="wrap" gap={0.75}>
+                <Stack direction="row" flexWrap="wrap" gap={0.75} alignItems="center">
                   {(
                     [
                       ['all', 'Semua'],
@@ -573,7 +832,10 @@ export default function HutangRutinPage() {
                         sx={{
                           bgcolor: active ? 'var(--lippo-solid-mahogany, var(--color-mahogany-700))' : 'var(--color-black-300)',
                           color: active ? '#FFFFFF' : 'var(--color-text-primary)',
-                          fontWeight: active ? 600 : 500
+                          fontWeight: active ? 600 : 500,
+                          '&:focus, &.Mui-focusVisible': {
+                            bgcolor: active ? 'var(--lippo-solid-mahogany, var(--color-mahogany-700))' : 'var(--color-black-300)'
+                          }
                         }}
                       />
                     );
@@ -581,6 +843,21 @@ export default function HutangRutinPage() {
                 </Stack>
               }
             >
+              {debts.length > 0 && (
+                <Box sx={{ mb: 2, maxWidth: 260 }}>
+                  <Field
+                    type="select"
+                    size="small"
+                    value={debtCatFilter}
+                    onChange={(e) => setDebtCatFilter(e.target.value)}
+                    options={[
+                      { value: 'all', label: 'Semua Kategori Hutang/Piutang' },
+                      ...allDebtCategoryOptions.map((c) => ({ value: c, label: c }))
+                    ]}
+                  />
+                </Box>
+              )}
+
               {filteredDebts.length === 0 ? (
                 <EmptyState
                   headingLevel="h3"
@@ -621,6 +898,7 @@ export default function HutangRutinPage() {
                                 type={isPayable ? 'error' : 'info'}
                                 size="small"
                               />
+                              {item.category && <StatusPill label={item.category} type="neutral" size="small" />}
                               <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
                                 {item.person}
                               </Typography>
@@ -677,7 +955,7 @@ export default function HutangRutinPage() {
                               </Button>
                             )}
                             <Tooltip title={`Riwayat cicilan (${item.payments.length})`}>
-                              <IconButton size="small" onClick={() => setHistoryDebt(item)} sx={{ color: 'var(--color-text-secondary)' }}>
+                              <IconButton size="small" onClick={() => setHistoryDebtId(item.id)} sx={{ color: 'var(--color-text-secondary)' }}>
                                 <IconHistory size={15} />
                               </IconButton>
                             </Tooltip>
@@ -702,89 +980,312 @@ export default function HutangRutinPage() {
           </>
         )}
 
-        {/* ==================== TAB 2: TAGIHAN & PEMASUKAN RUTIN ==================== */}
+        {/* ==================== TAB 2: TAGIHAN & TRANSAKSI RUTIN (SETARA RINGKASAN & INPUT) ==================== */}
         {activeTab === 'recurring' && (
-          <Box sx={{ display: 'grid', gap: '20px', alignItems: 'start', gridTemplateColumns: { xs: '1fr', lg: '400px minmax(0, 1fr)' } }}>
+          <Box sx={{ display: 'grid', gap: '20px', alignItems: 'start', gridTemplateColumns: { xs: '1fr', lg: '420px minmax(0, 1fr)' } }}>
             <FormSection
               title="Tambah Template Rutin"
-              subtitle="Simpan tagihan bulanan (Listrik, WiFi, SPP, Gaji) lalu catat 1 klik tiap siklus."
+              subtitle="Mendukung seluruh Jenis Transaksi kustom + Transfer antar dompet, Sub-Kategori, #Tag, dan Catatan."
             >
               <Box component="form" onSubmit={handleAddRecurring}>
                 <Stack spacing={1.75}>
-                  <Field
-                    type="select"
-                    size="small"
-                    label="Jenis Transaksi Rutin"
-                    value={recType}
-                    onChange={(e) => handleRecTypeChange(e.target.value)}
-                    options={activeTransactionTypes.map((t) => ({ value: t.key, label: t.name }))}
-                  />
+                  {isAdmin && (
+                    <ActorSelectorField
+                      label="Atas Nama / Pemilik Rutin (Privilege Admin)"
+                      size="small"
+                      value={recActor}
+                      onChange={setRecActor}
+                    />
+                  )}
+
+                  {/* Pemilih Jenis Transaksi (Dinamis + Transfer + Quick Customize) */}
+                  <Box>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
+                      <Typography sx={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--color-text-primary)' }}>
+                        Jenis Transaksi Rutin
+                      </Typography>
+                      {isAdmin && (
+                        <InlineCustomizeButton
+                          label="Jenis Baru"
+                          onClick={() =>
+                            openQuickMaster('type', {
+                              onCreated: ({ key }) => handleRecTypeChange(key)
+                            })
+                          }
+                        />
+                      )}
+                    </Stack>
+                    <Stack direction="row" flexWrap="wrap" gap={0.75}>
+                      {allRecurringTypeOptions.map((opt) => {
+                        const active = recType === opt.key;
+                        return (
+                          <Box
+                            key={opt.key}
+                            component="button"
+                            type="button"
+                            onClick={() => handleRecTypeChange(opt.key)}
+                            sx={{
+                              minHeight: 34,
+                              px: 1.25,
+                              py: 0.45,
+                              borderRadius: '8px',
+                              cursor: 'pointer',
+                              fontSize: '0.76rem',
+                              fontWeight: active ? 700 : 500,
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 0.65,
+                              border: `1px solid ${active ? opt.color : 'var(--color-black-400)'}`,
+                              bgcolor: active ? opt.color : 'var(--color-black-200)',
+                              color: active ? '#FFFFFF' : 'var(--color-text-primary)',
+                              transition: 'all .15s ease'
+                            }}
+                          >
+                            <Box
+                              sx={{
+                                width: 7,
+                                height: 7,
+                                borderRadius: '50%',
+                                bgcolor: active ? '#FFFFFF' : opt.color,
+                                flexShrink: 0
+                              }}
+                            />
+                            {opt.label}
+                          </Box>
+                        );
+                      })}
+                    </Stack>
+                  </Box>
 
                   <Field
                     size="small"
                     label="Nama Tagihan / Rutin"
                     required
-                    placeholder="WiFi, Listrik, SPP, Gaji..."
+                    placeholder={recType === 'transfer' ? 'Transfer Tabungan Nikah, Top-Up E-Wallet...' : 'WiFi, Listrik, SPP, Gaji...'}
                     value={recTitle}
                     onChange={(e) => setRecTitle(e.target.value)}
                   />
 
-                  <FormRow cols={2}>
-                    <Field
-                      size="small"
-                      label="Nominal"
-                      required
-                      prefix="Rp"
-                      placeholder="350.000"
-                      value={recAmount}
-                      onChange={(e) => setRecAmount(formatNumericInput(e.target.value))}
-                      inputProps={{ inputMode: 'numeric' }}
-                    />
-                    <Field
-                      size="small"
-                      label="Tanggal Rutin (1–28)"
-                      inputType="number"
-                      value={recDay}
-                      onChange={(e) => setRecDay(e.target.value)}
-                      inputProps={{ min: 1, max: 28 }}
-                    />
-                  </FormRow>
+                  <Box>
+                    <FormRow cols={2}>
+                      <Field
+                        size="small"
+                        label="Nominal"
+                        required
+                        prefix="Rp"
+                        placeholder="350.000"
+                        value={recAmount}
+                        onChange={(e) => setRecAmount(formatNumericInput(e.target.value))}
+                        inputProps={{ inputMode: 'numeric' }}
+                      />
+                      <Field
+                        size="small"
+                        label="Tanggal Rutin (1–28)"
+                        inputType="number"
+                        value={recDay}
+                        onChange={(e) => setRecDay(e.target.value)}
+                        inputProps={{ min: 1, max: 28 }}
+                      />
+                    </FormRow>
+                    <Stack direction="row" flexWrap="wrap" gap={0.625} sx={{ mt: 0.85 }}>
+                      {presets.quickAmounts.map((val) => (
+                        <Chip
+                          key={val}
+                          size="small"
+                          label={`+${formatCompactRupiah(val)}`}
+                          clickable
+                          onClick={() => setRecAmount(formatNumericInput(parseNumericInput(recAmount) + val))}
+                          sx={{
+                            height: 24,
+                            bgcolor: 'var(--color-black-300)',
+                            color: 'var(--color-text-primary)',
+                            fontSize: '0.72rem',
+                            fontWeight: 500,
+                            '&:hover': { bgcolor: 'var(--color-mahogany-200)', color: 'var(--color-mahogany-700)' },
+                            '&:focus, &.Mui-focusVisible': { bgcolor: 'var(--color-black-300)' }
+                          }}
+                        />
+                      ))}
+                    </Stack>
+                  </Box>
 
-                  <FormRow cols={2}>
-                    <Field
-                      type="select"
-                      size="small"
-                      label="Kategori"
-                      value={recCategory}
-                      onChange={(e) => {
-                        setRecCategory(e.target.value);
-                        setRecSubCategory('');
-                      }}
-                      options={recCategories.map((c) => ({ value: c.name, label: c.name }))}
-                    />
-                    <Field
-                      type="select"
-                      size="small"
-                      label="Dompet"
-                      value={recWallet}
-                      onChange={(e) => setRecWallet(e.target.value)}
-                      options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
-                    />
-                  </FormRow>
+                  {recType === 'transfer' ? (
+                    <Box>
+                      {isAdmin && (
+                        <Stack direction="row" justifyContent="flex-end" sx={{ mb: 0.25 }}>
+                          <InlineCustomizeButton
+                            label="Dompet Baru"
+                            onClick={() =>
+                              openQuickMaster('wallet', {
+                                onCreated: ({ name }) => setRecToWallet(name)
+                              })
+                            }
+                          />
+                        </Stack>
+                      )}
+                      <FormRow cols={2}>
+                        <Field
+                          type="select"
+                          size="small"
+                          label="Dari Dompet"
+                          value={recWallet}
+                          onChange={(e) => setRecWallet(e.target.value)}
+                          options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+                        />
+                        <Field
+                          type="select"
+                          size="small"
+                          label="Ke Dompet"
+                          value={recToWallet}
+                          onChange={(e) => setRecToWallet(e.target.value)}
+                          options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+                        />
+                      </FormRow>
+                    </Box>
+                  ) : (
+                    <>
+                      <Box>
+                        {isAdmin && (
+                          <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.25 }}>
+                            <InlineCustomizeButton
+                              label="Kategori Baru"
+                              onClick={() =>
+                                openQuickMaster('category', {
+                                  defaultType: recType,
+                                  onCreated: ({ name, type }) => {
+                                    if (type) setRecType(type);
+                                    setRecCategory(name);
+                                    setRecSubCategory('');
+                                  }
+                                })
+                              }
+                            />
+                            <InlineCustomizeButton
+                              label="Dompet Baru"
+                              onClick={() =>
+                                openQuickMaster('wallet', {
+                                  onCreated: ({ name }) => setRecWallet(name)
+                                })
+                              }
+                            />
+                          </Stack>
+                        )}
+                        <FormRow cols={2}>
+                          <Field
+                            type="select"
+                            size="small"
+                            label="Kategori"
+                            value={recCategory}
+                            onChange={(e) => {
+                              setRecCategory(e.target.value);
+                              setRecSubCategory('');
+                            }}
+                            options={recCategories.map((c) => ({ value: c.name, label: c.name }))}
+                          />
+                          <Field
+                            type="select"
+                            size="small"
+                            label="Dompet"
+                            value={recWallet}
+                            onChange={(e) => setRecWallet(e.target.value)}
+                            options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+                          />
+                        </FormRow>
+                      </Box>
 
-                  {recSubs.length > 0 && (
-                    <Field
-                      type="select"
-                      size="small"
-                      label="Sub-Kategori (opsional)"
-                      value={recSubCategory}
-                      onChange={(e) => setRecSubCategory(e.target.value)}
-                      options={[
-                        { value: '', label: '— Tanpa Sub-Kategori —' },
-                        ...recSubs.map((s) => ({ value: s, label: s }))
-                      ]}
-                    />
+                      {(recSubs.length > 0 || isAdmin) && (
+                        <Box>
+                          {isAdmin && (
+                            <Stack direction="row" justifyContent="flex-end" sx={{ mb: 0.25 }}>
+                              <InlineCustomizeButton
+                                label="Sub-Kategori Baru"
+                                onClick={() =>
+                                  openQuickMaster('subCategory', {
+                                    defaultType: recType,
+                                    defaultCat: recCategory,
+                                    onCreated: ({ name }) => setRecSubCategory(name)
+                                  })
+                                }
+                              />
+                            </Stack>
+                          )}
+                          {recSubs.length > 0 && (
+                            <Field
+                              type="select"
+                              size="small"
+                              label="Sub-Kategori (opsional)"
+                              value={recSubCategory}
+                              onChange={(e) => setRecSubCategory(e.target.value)}
+                              options={[
+                                { value: '', label: '— Tanpa Sub-Kategori —' },
+                                ...recSubs.map((s) => ({ value: s, label: s }))
+                              ]}
+                            />
+                          )}
+                        </Box>
+                      )}
+                    </>
                   )}
+
+                  <Box>
+                    {isAdmin && (
+                      <Stack direction="row" justifyContent="flex-end" sx={{ mb: 0.25 }}>
+                        <InlineCustomizeButton
+                          label="Tag Baru"
+                          onClick={() =>
+                            openQuickMaster('tag', {
+                              onCreated: ({ name }) => setRecTag(name)
+                            })
+                          }
+                        />
+                      </Stack>
+                    )}
+                    <FormRow cols={2}>
+                      <Field
+                        size="small"
+                        label="Tag / Event (opsional)"
+                        prefix="#"
+                        placeholder="Rutin, Rumah..."
+                        value={recTag}
+                        onChange={(e) => setRecTag(e.target.value.replace(/^#+/, ''))}
+                        inputProps={{ maxLength: 40 }}
+                      />
+                      <Field
+                        size="small"
+                        label="Catatan (opsional)"
+                        placeholder="No pelanggan / keterangan..."
+                        value={recNote}
+                        onChange={(e) => setRecNote(e.target.value)}
+                        inputProps={{ maxLength: 140 }}
+                      />
+                    </FormRow>
+                    {availableTags.length > 0 && (
+                      <Stack direction="row" flexWrap="wrap" gap={0.5} sx={{ mt: 0.75 }}>
+                        {availableTags.slice(0, 8).map((t) => {
+                          const active = recTag.trim().toLowerCase() === t.toLowerCase();
+                          return (
+                            <Chip
+                              key={t}
+                              size="small"
+                              clickable
+                              label={`#${t}`}
+                              onClick={() => setRecTag(active ? '' : t)}
+                              sx={{
+                                height: 22,
+                                fontSize: '0.7rem',
+                                bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)',
+                                color: active ? '#FFFFFF' : 'var(--color-text-secondary)',
+                                border: `1px solid ${active ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                                '&:focus, &.Mui-focusVisible': {
+                                  bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)'
+                                }
+                              }}
+                            />
+                          );
+                        })}
+                      </Stack>
+                    )}
+                  </Box>
 
                   <Button
                     type="submit"
@@ -817,13 +1318,15 @@ export default function HutangRutinPage() {
                     </Box>
                   }
                   title="Belum ada template rutin"
-                  description="Tambahkan tagihan bulanan atau gaji rutin agar mudah dicatat setiap bulan."
+                  description="Tambahkan tagihan bulanan, transfer rutin, atau gaji rutin agar mudah dicatat setiap bulan."
                 />
               ) : (
                 <Stack spacing={1.25}>
                   {recurring.map((item) => {
                     const isLogged = loggedRecurringIds.has(item.id);
                     const roleMeta = getRoleMeta(item.role, users);
+                    const tInfo = getTypeInfo(item.type);
+                    const isTransfer = tInfo.isTransfer;
                     return (
                       <Box
                         key={item.id}
@@ -839,34 +1342,68 @@ export default function HutangRutinPage() {
                           gap: 1.5
                         }}
                       >
-                        <Box sx={{ minWidth: 0 }}>
-                          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" sx={{ mb: 0.35 }}>
+                        <Box sx={{ minWidth: 0, flex: '1 1 200px' }}>
+                          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" sx={{ mb: 0.35 }}>
                             <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
                               {item.title}
                             </Typography>
+                            <Chip
+                              size="small"
+                              label={tInfo.name}
+                              sx={{
+                                height: 18,
+                                fontSize: '0.66rem',
+                                fontWeight: 700,
+                                bgcolor: 'var(--color-black-300)',
+                                color: tInfo.color,
+                                border: `1px solid ${tInfo.color}`
+                              }}
+                            />
                             <StatusPill label={roleMeta.label} type={roleMeta.statusType} size="small" />
+                            {item.tag && (
+                              <Chip
+                                size="small"
+                                label={`#${item.tag}`}
+                                sx={{ height: 18, fontSize: '0.66rem', bgcolor: 'var(--color-black-200)', color: 'var(--color-text-secondary)' }}
+                              />
+                            )}
                           </Stack>
                           <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                            Tgl {item.dayOfMonth} • {item.category}
-                            {item.subCategory ? ` › ${item.subCategory}` : ''} • {item.wallet}
+                            Tgl {item.dayOfMonth} •{' '}
+                            {isTransfer ? (
+                              <>
+                                {item.wallet} <IconArrowRight size={11} style={{ verticalAlign: 'middle' }} /> {item.toWallet}
+                              </>
+                            ) : (
+                              <>
+                                {item.category}
+                                {item.subCategory ? ` › ${item.subCategory}` : ''} • {item.wallet}
+                              </>
+                            )}
                           </Typography>
+                          {item.note && (
+                            <Typography sx={{ fontSize: '0.72rem', color: 'var(--color-text-secondary)', mt: 0.25 }}>
+                              Catatan: {item.note}
+                            </Typography>
+                          )}
                         </Box>
 
                         <Stack alignItems="flex-end" spacing={0.75}>
-                            <Typography
-                              sx={{
-                                fontSize: '0.9375rem',
-                                fontWeight: 700,
-                                color:
-                                  getTypeInfo(item.type).direction === 'in'
+                          <Typography
+                            sx={{
+                              fontSize: '0.9375rem',
+                              fontWeight: 700,
+                              fontVariantNumeric: 'tabular-nums',
+                              color:
+                                isTransfer || tInfo.isSaving
+                                  ? 'var(--color-status-info-text)'
+                                  : tInfo.direction === 'in'
                                     ? 'var(--color-status-success-text)'
-                                    : getTypeInfo(item.type).isSaving
-                                      ? 'var(--color-status-info-text)'
-                                      : 'var(--color-status-error-text)'
-                              }}
-                            >
-                              {getTypeInfo(item.type).direction === 'in' ? '+' : '-'} {formatRupiah(item.amount)}
-                            </Typography>
+                                    : 'var(--color-status-error-text)'
+                            }}
+                          >
+                            {isTransfer ? '⇄' : tInfo.direction === 'in' ? '+' : '-'} {formatRupiah(item.amount)}
+                          </Typography>
                           <Stack direction="row" spacing={0.5} alignItems="center">
                             {isLogged ? (
                               <StatusPill label="Tercatat" type="success" size="small" icon={<IconCheck size={12} />} />
@@ -909,7 +1446,7 @@ export default function HutangRutinPage() {
         open={debtModalOpen}
         onClose={() => !savingDebt && setDebtModalOpen(false)}
         title={editingDebt ? `Edit Catatan: ${editingDebt.person}` : 'Catat Hutang / Piutang Baru'}
-        description="Simpan rincian pinjaman, cicilan, atau talangan beserta tanggal jatuh temponya."
+        description="Simpan rincian pinjaman, cicilan, atau talangan lengkap dengan kategori dan tanggal jatuh temponya."
         loading={savingDebt}
         actions={
           <>
@@ -960,6 +1497,66 @@ export default function HutangRutinPage() {
                 </Box>
               );
             })}
+          </Box>
+
+          {/* Kategori Hutang / Piutang (Custom & Editable) */}
+          {isAdmin && (
+            <ActorSelectorField
+              label="Atas Nama / Pemilik Catatan (Privilege Admin)"
+              size="small"
+              value={dActor}
+              onChange={setDActor}
+            />
+          )}
+
+          <Box>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.25 }}>
+              <Typography sx={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--color-text-primary)' }}>
+                Kategori Hutang / Piutang (bisa pilih atau ketik custom)
+              </Typography>
+              {isAdmin && (
+                <InlineCustomizeButton
+                  label="Tambah ke Master"
+                  onClick={() =>
+                    openQuickMaster('debt_category', {
+                      onCreated: ({ name }) => setDCategory(name)
+                    })
+                  }
+                />
+              )}
+            </Stack>
+            <Field
+              size="small"
+              placeholder="Contoh: Cicilan Barang, KPR, Talangan..."
+              value={dCategory}
+              onChange={(e) => setDCategory(e.target.value)}
+              inputProps={{ maxLength: 50 }}
+            />
+            <Stack direction="row" flexWrap="wrap" gap={0.625} sx={{ mt: 0.85 }}>
+              {allDebtCategoryOptions.map((cat) => {
+                const active = dCategory.trim().toLowerCase() === cat.toLowerCase();
+                return (
+                  <Chip
+                    key={cat}
+                    size="small"
+                    clickable
+                    label={cat}
+                    onClick={() => setDCategory(cat)}
+                    sx={{
+                      height: 24,
+                      fontSize: '0.72rem',
+                      fontWeight: active ? 700 : 500,
+                      bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)',
+                      color: active ? '#FFFFFF' : 'var(--color-text-primary)',
+                      border: `1px solid ${active ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                      '&:focus, &.Mui-focusVisible': {
+                        bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)'
+                      }
+                    }}
+                  />
+                );
+              })}
+            </Stack>
           </Box>
 
           <FormRow cols={2}>
@@ -1015,7 +1612,7 @@ export default function HutangRutinPage() {
         </Stack>
       </LippoDialog>
 
-      {/* Dialog Cicilan / Pelunasan */}
+      {/* Dialog Cicilan / Pelunasan (Kustom Jenis, Kategori, Sub-Kategori, Tag) */}
       <LippoDialog
         open={Boolean(payDebt)}
         onClose={() => !paying && setPayDebt(null)}
@@ -1086,25 +1683,106 @@ export default function HutangRutinPage() {
 
             <FormControlLabel
               control={<Checkbox checked={payRecordTx} onChange={(e) => setPayRecordTx(e.target.checked)} />}
-              label={
-                payDebt.type === 'payable'
-                  ? `Catat otomatis sebagai Pengeluaran di dompet ${payWallet || ''}`
-                  : `Catat otomatis sebagai Pemasukan di dompet ${payWallet || ''}`
-              }
+              label={`Catat otomatis ke Riwayat Transaksi & sesuaikan saldo dompet ${payWallet || ''}`}
             />
+
+            {payRecordTx && (
+              <Box sx={{ p: 1.5, borderRadius: '8px', bgcolor: 'var(--color-black-200)', border: '1px solid var(--color-black-400)' }}>
+                <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-secondary)', mb: 1.25 }}>
+                  Kustomisasi Transaksi yang Dicatat
+                </Typography>
+                <Stack spacing={1.5}>
+                  {isAdmin && (
+                    <ActorSelectorField
+                      label="Dicatat Sebagai (Privilege Admin)"
+                      size="small"
+                      value={payActor}
+                      onChange={setPayActor}
+                    />
+                  )}
+                  <FormRow cols={2}>
+                    <Field
+                      type="select"
+                      size="small"
+                      label="Jenis Transaksi"
+                      value={payTxType}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setPayTxType(next);
+                        const cats = getCategoriesForType(next);
+                        setPayTxCategory(cats[0]?.name || 'Lainnya');
+                        setPayTxSubCategory('');
+                      }}
+                      options={payTxTypeOptions.map((t) => ({ value: t.key, label: t.name }))}
+                    />
+                    <Field
+                      type="select"
+                      size="small"
+                      label="Kategori"
+                      value={payTxCategory}
+                      onChange={(e) => {
+                        setPayTxCategory(e.target.value);
+                        setPayTxSubCategory('');
+                      }}
+                      options={payTxCategories.map((c) => ({ value: c.name, label: c.name }))}
+                    />
+                  </FormRow>
+                  <FormRow cols={2}>
+                    {payTxSubs.length > 0 ? (
+                      <Field
+                        type="select"
+                        size="small"
+                        label="Sub-Kategori (opsional)"
+                        value={payTxSubCategory}
+                        onChange={(e) => setPayTxSubCategory(e.target.value)}
+                        options={[
+                          { value: '', label: '— Tanpa Sub-Kategori —' },
+                          ...payTxSubs.map((s) => ({ value: s, label: s }))
+                        ]}
+                      />
+                    ) : (
+                      <Field
+                        size="small"
+                        label="Sub-Kategori (opsional)"
+                        placeholder="Opsional..."
+                        value={payTxSubCategory}
+                        onChange={(e) => setPayTxSubCategory(e.target.value)}
+                      />
+                    )}
+                    <Field
+                      size="small"
+                      label="Tag / Event"
+                      prefix="#"
+                      value={payTxTag}
+                      onChange={(e) => setPayTxTag(e.target.value.replace(/^#+/, ''))}
+                    />
+                  </FormRow>
+                </Stack>
+              </Box>
+            )}
             {payError && <LippoAlert severity="error" title="Validasi" description={payError} />}
           </Stack>
         )}
       </LippoDialog>
 
-      {/* Dialog Riwayat Cicilan */}
+      {/* Dialog Riwayat Cicilan (Editable & Deletable) */}
       <LippoDialog
         open={Boolean(historyDebt)}
-        onClose={() => setHistoryDebt(null)}
+        onClose={() => {
+          setHistoryDebtId('');
+          setEditingPaymentId('');
+        }}
         title={historyDebt ? `Riwayat Pembayaran: ${historyDebt.person}` : 'Riwayat Pembayaran'}
-        description={historyDebt?.title || ''}
+        description={historyDebt ? `${historyDebt.title} • Klik ikon pensil atau hapus untuk mengoreksi riwayat pembayaran.` : ''}
         actions={
-          <Button variant="contained" color="secondary" onClick={() => setHistoryDebt(null)}>
+          <Button
+            variant="contained"
+            color="secondary"
+            onClick={() => {
+              setHistoryDebtId('');
+              setEditingPaymentId('');
+            }}
+          >
             Tutup
           </Button>
         }
@@ -1115,42 +1793,115 @@ export default function HutangRutinPage() {
           </Typography>
         ) : (
           <Stack spacing={1}>
-            {(historyDebt?.payments || []).map((p) => (
-              <Box
-                key={p.id}
-                sx={{
-                  p: 1.5,
-                  borderRadius: '8px',
-                  border: '1px solid var(--color-black-400)',
-                  bgcolor: 'var(--color-black-200)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center'
-                }}
-              >
-                <Box>
-                  <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600 }}>
-                    {p.note || 'Pembayaran'}
-                  </Typography>
-                  <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                    {formatDateDisplay(p.date)} • {p.wallet || '-'} • {p.recordedBy || '-'}
-                  </Typography>
+            {(historyDebt?.payments || []).map((p) => {
+              const isEditingThis = editingPaymentId === p.id;
+              return (
+                <Box
+                  key={p.id}
+                  sx={{
+                    p: 1.5,
+                    borderRadius: '8px',
+                    border: '1px solid var(--color-black-400)',
+                    bgcolor: 'var(--color-black-200)'
+                  }}
+                >
+                  {isEditingThis && historyDebt ? (
+                    <Stack spacing={1.25}>
+                      <FormRow cols={2}>
+                        <Field
+                          size="small"
+                          label="Nominal"
+                          prefix="Rp"
+                          value={editPayAmount}
+                          onChange={(e) => setEditPayAmount(formatNumericInput(e.target.value))}
+                          inputProps={{ inputMode: 'numeric' }}
+                        />
+                        <Field
+                          size="small"
+                          label="Tanggal"
+                          inputType="date"
+                          value={editPayDate}
+                          onChange={(e) => setEditPayDate(e.target.value)}
+                        />
+                      </FormRow>
+                      <FormRow cols={2}>
+                        <Field
+                          type="select"
+                          size="small"
+                          label="Dompet"
+                          value={editPayWallet}
+                          onChange={(e) => setEditPayWallet(e.target.value)}
+                          options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+                        />
+                        <Field
+                          size="small"
+                          label="Catatan"
+                          value={editPayNote}
+                          onChange={(e) => setEditPayNote(e.target.value)}
+                        />
+                      </FormRow>
+                      <Stack direction="row" justifyContent="flex-end" spacing={0.75}>
+                        <Button size="small" variant="outlined" onClick={() => setEditingPaymentId('')} disabled={savingPaymentEdit} startIcon={<IconClose size={13} />}>
+                          Batal
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color="secondary"
+                          onClick={() => handleSavePaymentEdit(historyDebt.id, p.id)}
+                          disabled={savingPaymentEdit}
+                          startIcon={savingPaymentEdit ? <CircularProgress size={12} color="inherit" /> : <IconCheckSimple size={13} />}
+                        >
+                          Simpan
+                        </Button>
+                      </Stack>
+                    </Stack>
+                  ) : (
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                      <Box sx={{ minWidth: 0 }}>
+                        <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600 }}>
+                          {p.note || 'Pembayaran'}
+                        </Typography>
+                        <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                          {formatDateDisplay(p.date)} • {p.wallet || '-'} • {p.recordedBy || '-'}
+                        </Typography>
+                      </Box>
+                      <Stack direction="row" spacing={0.5} alignItems="center" sx={{ flexShrink: 0 }}>
+                        <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--color-status-success-text)' }}>
+                          {formatRupiah(p.amount)}
+                        </Typography>
+                        <Tooltip title="Edit riwayat">
+                          <IconButton size="small" onClick={() => startEditPayment(p)}>
+                            <IconPencil size={14} />
+                          </IconButton>
+                        </Tooltip>
+                        {historyDebt && (
+                          <Tooltip title="Hapus riwayat">
+                            <IconButton
+                              size="small"
+                              sx={{ color: 'var(--color-accent-coral-solid)' }}
+                              onClick={() => setDeletePaymentTarget({ debt: historyDebt, payment: p })}
+                            >
+                              <IconTrash size={14} />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                      </Stack>
+                    </Stack>
+                  )}
                 </Box>
-                <Typography sx={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--color-status-success-text)' }}>
-                  {formatRupiah(p.amount)}
-                </Typography>
-              </Box>
-            ))}
+              );
+            })}
           </Stack>
         )}
       </LippoDialog>
 
-      {/* Dialog Edit Template Rutin */}
+      {/* Dialog Edit Template Rutin (Setara Ringkasan & Input) */}
       <LippoDialog
         open={Boolean(editingRec)}
         onClose={() => !updatingRec && setEditingRec(null)}
         title="Edit Template Rutin"
-        description="Perbarui detail tagihan atau pemasukan rutin."
+        description="Perbarui detail transaksi rutin (termasuk jenis kustom, transfer, sub-kategori, tag, dan catatan)."
         loading={updatingRec}
         actions={
           <>
@@ -1170,21 +1921,76 @@ export default function HutangRutinPage() {
         }
       >
         <Stack spacing={2}>
-          <Field
-            type="select"
-            label="Jenis Transaksi Rutin"
-            value={editRecType}
-            onChange={(e) => {
-              const key = e.target.value;
-              setEditRecType(key);
-              const list = getCategoriesForType(key);
-              if (!list.some((c) => c.name === editRecCategory)) {
-                setEditRecCategory(list[0]?.name || 'Lainnya');
-              }
-              setEditRecSubCategory('');
-            }}
-            options={activeTransactionTypes.map((t) => ({ value: t.key, label: t.name }))}
-          />
+          {isAdmin && (
+            <ActorSelectorField
+              label="Atas Nama / Pemilik Rutin (Privilege Admin)"
+              size="small"
+              value={editRecActor}
+              onChange={setEditRecActor}
+            />
+          )}
+
+          <Box>
+            <Typography sx={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--color-text-primary)', mb: 0.75 }}>
+              Jenis Transaksi Rutin
+            </Typography>
+            <Stack direction="row" flexWrap="wrap" gap={0.75}>
+              {allRecurringTypeOptions.map((opt) => {
+                const active = editRecType === opt.key;
+                return (
+                  <Box
+                    key={opt.key}
+                    component="button"
+                    type="button"
+                    onClick={() => {
+                      setEditRecType(opt.key);
+                      if (opt.key === 'transfer') {
+                        setEditRecCategory(TRANSFER_CATEGORY);
+                        setEditRecSubCategory('');
+                        if (!editRecToWallet || editRecToWallet === editRecWallet) {
+                          const other = activeWallets.find((w) => w.name !== editRecWallet);
+                          if (other) setEditRecToWallet(other.name);
+                        }
+                      } else {
+                        const list = getCategoriesForType(opt.key);
+                        if (!list.some((c) => c.name === editRecCategory)) {
+                          setEditRecCategory(list[0]?.name || 'Lainnya');
+                        }
+                        setEditRecSubCategory('');
+                      }
+                    }}
+                    sx={{
+                      minHeight: 34,
+                      px: 1.25,
+                      py: 0.45,
+                      borderRadius: '8px',
+                      cursor: 'pointer',
+                      fontSize: '0.76rem',
+                      fontWeight: active ? 700 : 500,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 0.65,
+                      border: `1px solid ${active ? opt.color : 'var(--color-black-400)'}`,
+                      bgcolor: active ? opt.color : 'var(--color-black-200)',
+                      color: active ? '#FFFFFF' : 'var(--color-text-primary)'
+                    }}
+                  >
+                    <Box
+                      sx={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: '50%',
+                        bgcolor: active ? '#FFFFFF' : opt.color,
+                        flexShrink: 0
+                      }}
+                    />
+                    {opt.label}
+                  </Box>
+                );
+              })}
+            </Stack>
+          </Box>
+
           <FormRow cols={2}>
             <Field label="Nama Tagihan / Rutin" required value={editRecTitle} onChange={(e) => setEditRecTitle(e.target.value)} />
             <Field
@@ -1196,43 +2002,82 @@ export default function HutangRutinPage() {
               inputProps={{ inputMode: 'numeric' }}
             />
           </FormRow>
+
+          {editRecType === 'transfer' ? (
+            <FormRow cols={2}>
+              <Field
+                type="select"
+                label="Dari Dompet"
+                value={editRecWallet}
+                onChange={(e) => setEditRecWallet(e.target.value)}
+                options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+              />
+              <Field
+                type="select"
+                label="Ke Dompet"
+                value={editRecToWallet}
+                onChange={(e) => setEditRecToWallet(e.target.value)}
+                options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+              />
+            </FormRow>
+          ) : (
+            <>
+              <FormRow cols={2}>
+                <Field
+                  type="select"
+                  label="Kategori"
+                  value={editRecCategory}
+                  onChange={(e) => {
+                    setEditRecCategory(e.target.value);
+                    setEditRecSubCategory('');
+                  }}
+                  options={editRecCategories.map((c) => ({ value: c.name, label: c.name }))}
+                />
+                <Field
+                  type="select"
+                  label="Dompet"
+                  value={editRecWallet}
+                  onChange={(e) => setEditRecWallet(e.target.value)}
+                  options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+                />
+              </FormRow>
+              {editRecSubs.length > 0 && (
+                <Field
+                  type="select"
+                  label="Sub-Kategori (opsional)"
+                  value={editRecSubCategory}
+                  onChange={(e) => setEditRecSubCategory(e.target.value)}
+                  options={[
+                    { value: '', label: '— Tanpa Sub-Kategori —' },
+                    ...editRecSubs.map((s) => ({ value: s, label: s }))
+                  ]}
+                />
+              )}
+            </>
+          )}
+
           <FormRow cols={2}>
             <Field
-              type="select"
-              label="Kategori"
-              value={editRecCategory}
-              onChange={(e) => {
-                setEditRecCategory(e.target.value);
-                setEditRecSubCategory('');
-              }}
-              options={editRecCategories.map((c) => ({ value: c.name, label: c.name }))}
+              label="Tanggal Rutin (1–28)"
+              inputType="number"
+              value={editRecDay}
+              onChange={(e) => setEditRecDay(e.target.value)}
+              inputProps={{ min: 1, max: 28 }}
             />
             <Field
-              type="select"
-              label="Dompet"
-              value={editRecWallet}
-              onChange={(e) => setEditRecWallet(e.target.value)}
-              options={activeWallets.map((w) => ({ value: w.name, label: w.name }))}
+              label="Tag / Event (opsional)"
+              prefix="#"
+              value={editRecTag}
+              onChange={(e) => setEditRecTag(e.target.value.replace(/^#+/, ''))}
+              inputProps={{ maxLength: 40 }}
             />
           </FormRow>
-          {editRecSubs.length > 0 && (
-            <Field
-              type="select"
-              label="Sub-Kategori (opsional)"
-              value={editRecSubCategory}
-              onChange={(e) => setEditRecSubCategory(e.target.value)}
-              options={[
-                { value: '', label: '— Tanpa Sub-Kategori —' },
-                ...editRecSubs.map((s) => ({ value: s, label: s }))
-              ]}
-            />
-          )}
+
           <Field
-            label="Tanggal Rutin (1–28)"
-            inputType="number"
-            value={editRecDay}
-            onChange={(e) => setEditRecDay(e.target.value)}
-            inputProps={{ min: 1, max: 28 }}
+            label="Catatan Default (opsional)"
+            value={editRecNote}
+            onChange={(e) => setEditRecNote(e.target.value)}
+            inputProps={{ maxLength: 140 }}
           />
         </Stack>
       </LippoDialog>
@@ -1251,8 +2096,28 @@ export default function HutangRutinPage() {
         }
         cancelLabel="Batal"
         confirmLabel={deleting ? 'Menghapus...' : 'Ya, Hapus'}
+        onClose={() => !deleting && setDeleteDebtTarget(null)}
         onCancel={() => !deleting && setDeleteDebtTarget(null)}
         onConfirm={confirmDeleteDebt}
+      />
+
+      {/* Konfirmasi Hapus Riwayat Pembayaran */}
+      <LippoAlertDialog
+        open={Boolean(deletePaymentTarget)}
+        severity="error"
+        destructive
+        loading={deleting}
+        title="Hapus Riwayat Pembayaran?"
+        description={
+          deletePaymentTarget
+            ? `Catatan pembayaran ${formatRupiah(deletePaymentTarget.payment.amount)} (${formatDateDisplay(deletePaymentTarget.payment.date)}) akan dihapus dan total terbayar akan dikurangi otomatis.`
+            : ''
+        }
+        cancelLabel="Batal"
+        confirmLabel={deleting ? 'Menghapus...' : 'Ya, Hapus'}
+        onClose={() => !deleting && setDeletePaymentTarget(null)}
+        onCancel={() => !deleting && setDeletePaymentTarget(null)}
+        onConfirm={confirmDeletePayment}
       />
 
       {/* Konfirmasi Hapus Template Rutin */}
@@ -1264,13 +2129,25 @@ export default function HutangRutinPage() {
         title="Hapus Template Rutin?"
         description={
           deleteRecTarget
-            ? `Template "${deleteRecTarget.title}" (${formatRupiah(deleteRecTarget.amount)}) akan dihapus. Transaksi lama tetap aman.`
+            ? `Template "${deleteRecTarget.title}" (${formatRupiah(deleteRecTarget.amount)}) akan dihapus. Transaksi bulan sebelumnya yang sudah tercatat tetap aman.`
             : ''
         }
         cancelLabel="Batal"
         confirmLabel={deleting ? 'Menghapus...' : 'Ya, Hapus'}
+        onClose={() => !deleting && setDeleteRecTarget(null)}
         onCancel={() => !deleting && setDeleteRecTarget(null)}
         onConfirm={confirmDeleteRecurring}
+      />
+
+      {/* Quick Master Modal Inline */}
+      <QuickMasterModal
+        mode={quickMode}
+        defaultType={quickDefaultType}
+        defaultCategoryName={quickDefaultCat}
+        onClose={() => setQuickMode(null)}
+        onCreated={(created) => {
+          quickCallback?.(created);
+        }}
       />
     </>
   );

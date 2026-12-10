@@ -22,6 +22,51 @@ export async function PATCH(request, { params }) {
     }
 
     const body = await request.json();
+    const now = new Date().toISOString();
+
+    // Mode reorder kategori dalam jenis yang sama
+    if (body.move === 'up' || body.move === 'down') {
+      const siblings = await db
+        .collection('categories')
+        .find({ type: target.type })
+        .sort({ sortOrder: 1, name: 1 })
+        .toArray();
+      const idx = siblings.findIndex((s) => s._id.toString() === id);
+      const swapIdx = body.move === 'up' ? idx - 1 : idx + 1;
+      if (idx >= 0 && swapIdx >= 0 && swapIdx < siblings.length) {
+        const reordered = [...siblings];
+        const tmp = reordered[idx];
+        reordered[idx] = reordered[swapIdx];
+        reordered[swapIdx] = tmp;
+        await db.collection('categories').bulkWrite(
+          reordered.map((item, i) => ({
+            updateOne: {
+              filter: { _id: item._id },
+              update: { $set: { sortOrder: i + 1, updatedAt: now } }
+            }
+          }))
+        );
+      }
+      const updated = await db.collection('categories').findOne({ _id: target._id });
+      return NextResponse.json({ ok: true, category: serializeCategory(updated) });
+    }
+
+    // Mode tambah cepat 1 sub-kategori (dari inline QuickMasterModal)
+    if (body.addSubCategory !== undefined) {
+      const newSub = String(body.addSubCategory || '').trim().slice(0, 60);
+      if (!newSub) {
+        return NextResponse.json({ error: 'Nama sub-kategori wajib diisi.' }, { status: 400 });
+      }
+      const currentSubs = Array.isArray(target.subCategories) ? target.subCategories : [];
+      const nextSubs = cleanSubCategories([...currentSubs, newSub]);
+      await db.collection('categories').updateOne(
+        { _id: target._id },
+        { $set: { subCategories: nextSubs, updatedAt: now } }
+      );
+      const updated = await db.collection('categories').findOne({ _id: target._id });
+      return NextResponse.json({ ok: true, category: serializeCategory(updated), addedSubCategory: newSub });
+    }
+
     const requestedType = body.type !== undefined ? String(body.type || '').trim() : target.type;
     const validTypeDoc = requestedType
       ? await db.collection('transaction_types').findOne({ key: requestedType })
@@ -61,7 +106,6 @@ export async function PATCH(request, { params }) {
       }
     }
 
-    const now = new Date().toISOString();
     await db.collection('categories').updateOne(
       { _id: target._id },
       {
@@ -107,11 +151,20 @@ export async function PATCH(request, { params }) {
       }
     }
 
-    // Jika ada rename sub-kategori spesifik (dikirim via renamedSub: { from, to }), ikut sinkronkan
-    if (body.renamedSub && body.renamedSub.from && body.renamedSub.to && body.renamedSub.from !== body.renamedSub.to) {
-      const fromSub = String(body.renamedSub.from).trim();
-      const toSub = String(body.renamedSub.to).trim().slice(0, 60);
-      if (fromSub && toSub) {
+    // Jika ada 1 atau banyak rename sub-kategori (renamedSub atau renamedSubs[]), ikut sinkronkan ke transaksi & rutin
+    const renamePairs = [];
+    if (body.renamedSub && body.renamedSub.from && body.renamedSub.to) {
+      renamePairs.push(body.renamedSub);
+    }
+    if (Array.isArray(body.renamedSubs)) {
+      body.renamedSubs.forEach((p) => {
+        if (p && p.from && p.to) renamePairs.push(p);
+      });
+    }
+    for (const pair of renamePairs) {
+      const fromSub = String(pair.from || '').trim();
+      const toSub = String(pair.to || '').trim().slice(0, 60);
+      if (fromSub && toSub && fromSub !== toSub) {
         await Promise.all([
           db.collection('transactions').updateMany(
             { type: nextType, category: name, subCategory: fromSub },

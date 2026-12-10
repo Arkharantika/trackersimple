@@ -14,15 +14,21 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import {
   ArrowCounterClockwise as IconRestore,
-  ArrowDownLeft as IconIncome,
+  ArrowDown as IconDown,
   ArrowRight as IconArrowRight,
-  ArrowUpRight as IconExpense,
+  ArrowUp as IconUp,
+  Check as IconCheck,
+  FloppyDisk as IconSave,
   Folders as IconFolders,
+  Hash as IconHash,
   PencilSimple as IconPencil,
+  PiggyBank as IconPiggy,
   Plus as IconPlus,
+  Sliders as IconSliders,
   Tag as IconTag,
   Trash as IconTrash,
-  Wallet as IconWallet
+  Wallet as IconWallet,
+  X as IconClose
 } from '@phosphor-icons/react';
 
 import PageHeader from 'ui-component/extended/PageHeader';
@@ -34,23 +40,61 @@ import LippoAlert from 'ui-component/extended/LippoAlert';
 import LippoDialog from 'ui-component/extended/LippoDialog';
 import LippoAlertDialog from 'ui-component/extended/LippoAlertDialog';
 import EmptyState from 'ui-component/extended/EmptyState';
+import ColorPickerField from 'components/paradisa/ColorPickerField';
 
 import { useTracker } from 'contexts/TrackerContext';
 import {
   CAT_COLORS,
   CategoryItem,
   CategoryType,
+  DEFAULT_BUDGET_PRESETS,
+  DEFAULT_SAVING_PRESETS,
+  MasterItem,
+  MasterItemGroup,
+  QUICK_AMOUNTS,
+  STATUS_STYLE_MAP,
+  StatusPillType,
   TransactionTypeDirection,
   TransactionTypeItem,
-  WALLET_TYPES,
   WalletItem,
   WalletType,
+  formatCompactRupiah,
   formatNumericInput,
   formatRupiah,
   parseNumericInput
 } from 'lib/constants';
 
-type MasterTab = 'types' | 'categories' | 'wallets';
+type MasterTab = 'types' | 'categories' | 'wallets' | 'saving-debt' | 'presets';
+
+const BADGE_OPTIONS: StatusPillType[] = ['info', 'error', 'waiting', 'success', 'additional', 'neutral'];
+
+const GROUP_META: Record<MasterItemGroup, { title: string; itemLabel: string; placeholder: string }> = {
+  wallet_type: {
+    title: 'Tipe Dompet',
+    itemLabel: 'Tipe Dompet',
+    placeholder: 'Contoh: Rekening Syariah, Investasi / RDN, Emas...'
+  },
+  saving_category: {
+    title: 'Kategori Saving / Tabungan',
+    itemLabel: 'Kategori Saving',
+    placeholder: 'Contoh: Tabungan Nikah, Dana Darurat, Umroh...'
+  },
+  debt_category: {
+    title: 'Kategori Hutang & Piutang',
+    itemLabel: 'Kategori Hutang/Piutang',
+    placeholder: 'Contoh: Cicilan KPR, Kartu Kredit, Talangan...'
+  },
+  tag: {
+    title: 'Tag / Event (#Tag)',
+    itemLabel: 'Tag / Event',
+    placeholder: 'Contoh: Nikah2026, Renovasi, Liburan...'
+  },
+  role_preset: {
+    title: 'Preset Role Anggota',
+    itemLabel: 'Preset Role',
+    placeholder: 'Contoh: Suami, Istri, Anak, Orang Tua...'
+  }
+};
 
 export default function MasterDataPage() {
   const {
@@ -60,14 +104,35 @@ export default function MasterDataPage() {
     categories,
     wallets,
     walletBalances,
+    getMasterItems,
+    walletTypes,
+    getWalletTypeLabel,
+    availableTags,
+    presets,
+    savePresets,
     fetchDashboard,
     notify
   } = useTracker();
 
   const [activeTab, setActiveTab] = useState<MasterTab>('categories');
   const [selectedCatTypeKey, setSelectedCatTypeKey] = useState<string>('expense');
+  const [reorderingId, setReorderingId] = useState<string>('');
 
-  // Pastikan selectedCatTypeKey valid saat daftar transactionTypes berubah
+  // Deep-link ?tab=types|categories|wallets|saving-debt|presets
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const param = new URLSearchParams(window.location.search).get('tab');
+    if (
+      param === 'types' ||
+      param === 'categories' ||
+      param === 'wallets' ||
+      param === 'saving-debt' ||
+      param === 'presets'
+    ) {
+      setActiveTab(param);
+    }
+  }, []);
+
   useEffect(() => {
     if (
       activeTransactionTypes.length > 0 &&
@@ -95,6 +160,9 @@ export default function MasterDataPage() {
   const [catName, setCatName] = useState('');
   const [catColor, setCatColor] = useState(CAT_COLORS[0]);
   const [subList, setSubList] = useState<string[]>([]);
+  const [subOriginMap, setSubOriginMap] = useState<Record<string, string>>({});
+  const [editingSubIdx, setEditingSubIdx] = useState<number | null>(null);
+  const [editingSubDraft, setEditingSubDraft] = useState('');
   const [newSubInput, setNewSubInput] = useState('');
   const [savingCat, setSavingCat] = useState(false);
   const [catError, setCatError] = useState('');
@@ -109,11 +177,48 @@ export default function MasterDataPage() {
   const [savingWallet, setSavingWallet] = useState(false);
   const [walletError, setWalletError] = useState('');
 
+  // ==================== MODAL MASTER ITEM UMUM ==================== //
+  const [itemModalOpen, setItemModalOpen] = useState(false);
+  const [itemGroup, setItemGroup] = useState<MasterItemGroup>('saving_category');
+  const [editingItem, setEditingItem] = useState<MasterItem | null>(null);
+  const [mName, setMName] = useState('');
+  const [mColor, setMColor] = useState(CAT_COLORS[2]);
+  const [mStatusType, setMStatusType] = useState<StatusPillType>('info');
+  const [savingItem, setSavingItem] = useState(false);
+  const [itemError, setItemError] = useState('');
+
+  // ==================== PRESET NOMINAL CEPAT ==================== //
+  const [draftQuick, setDraftQuick] = useState<number[]>(presets.quickAmounts);
+  const [draftSavingPresets, setDraftSavingPresets] = useState<number[]>(presets.savingPresets);
+  const [draftBudgetPresets, setDraftBudgetPresets] = useState<number[]>(presets.budgetPresets);
+  const [newQuickVal, setNewQuickVal] = useState('');
+  const [newSavingPresetVal, setNewSavingPresetVal] = useState('');
+  const [newBudgetPresetVal, setNewBudgetPresetVal] = useState('');
+  const [savingPresets, setSavingPresets] = useState(false);
+
+  useEffect(() => {
+    setDraftQuick(presets.quickAmounts);
+    setDraftSavingPresets(presets.savingPresets);
+    setDraftBudgetPresets(presets.budgetPresets);
+  }, [presets]);
+
   // Dialog Konfirmasi Hapus / Arsip
   const [deleteTypeTarget, setDeleteTypeTarget] = useState<TransactionTypeItem | null>(null);
   const [deleteCatTarget, setDeleteCatTarget] = useState<CategoryItem | null>(null);
   const [deleteWalletTarget, setDeleteWalletTarget] = useState<WalletItem | null>(null);
+  const [deleteItemTarget, setDeleteItemTarget] = useState<MasterItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const allWalletTypes = useMemo(() => getMasterItems('wallet_type', true), [getMasterItems]);
+  const allSavingCategories = useMemo(() => getMasterItems('saving_category', true), [getMasterItems]);
+  const allDebtCategories = useMemo(() => getMasterItems('debt_category', true), [getMasterItems]);
+  const allMasterTags = useMemo(() => getMasterItems('tag', true), [getMasterItems]);
+  const allRolePresets = useMemo(() => getMasterItems('role_preset', true), [getMasterItems]);
+
+  const unregisteredTags = useMemo(() => {
+    const registered = new Set(allMasterTags.map((t) => t.name.toLowerCase()));
+    return availableTags.filter((t) => !registered.has(t.toLowerCase()));
+  }, [allMasterTags, availableTags]);
 
   const catCountByType = useMemo(() => {
     const map: Record<string, number> = {};
@@ -141,6 +246,36 @@ export default function MasterDataPage() {
     () => Object.fromEntries(walletBalances.map((wb) => [wb.wallet, wb])),
     [walletBalances]
   );
+
+  const walletTypeOptions = useMemo(() => {
+    const opts = allWalletTypes
+      .filter((wt) => wt.active !== false || wt.key === wType)
+      .map((wt) => ({ value: wt.key, label: wt.name }));
+    if (wType && !opts.some((o) => o.value === wType)) {
+      opts.unshift({ value: wType, label: getWalletTypeLabel(wType) });
+    }
+    return opts;
+  }, [allWalletTypes, wType, getWalletTypeLabel]);
+
+  // ==================== REORDER HELPER ==================== //
+  async function handleReorder(endpoint: string, id: string, direction: 'up' | 'down') {
+    if (reorderingId) return;
+    setReorderingId(id);
+    try {
+      const res = await fetch(`${endpoint}/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ move: direction })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal mengubah urutan.');
+      await fetchDashboard({}, true);
+    } catch (err: any) {
+      notify(err?.message || 'Gagal mengubah urutan.', 'error');
+    } finally {
+      setReorderingId('');
+    }
+  }
 
   // ==================== HANDLERS JENIS TRANSAKSI ==================== //
   function openCreateType() {
@@ -247,7 +382,7 @@ export default function MasterDataPage() {
     }
   }
 
-  // ==================== HANDLERS KATEGORI ==================== //
+  // ==================== HANDLERS KATEGORI & SUB-KATEGORI ==================== //
   function openCreateCategory(typeKey: CategoryType) {
     const tObj = activeTransactionTypes.find((t) => t.key === typeKey);
     setEditingCat(null);
@@ -255,17 +390,28 @@ export default function MasterDataPage() {
     setCatName('');
     setCatColor(tObj?.color || CAT_COLORS[0]);
     setSubList([]);
+    setSubOriginMap({});
+    setEditingSubIdx(null);
+    setEditingSubDraft('');
     setNewSubInput('');
     setCatError('');
     setCatModalOpen(true);
   }
 
   function openEditCategory(cat: CategoryItem) {
+    const subs = [...(cat.subCategories || [])];
+    const origin: Record<string, string> = {};
+    subs.forEach((s) => {
+      origin[s] = s;
+    });
     setEditingCat(cat);
     setCatType(cat.type);
     setCatName(cat.name);
     setCatColor(cat.color || CAT_COLORS[0]);
-    setSubList([...(cat.subCategories || [])]);
+    setSubList(subs);
+    setSubOriginMap(origin);
+    setEditingSubIdx(null);
+    setEditingSubDraft('');
     setNewSubInput('');
     setCatError('');
     setCatModalOpen(true);
@@ -284,6 +430,48 @@ export default function MasterDataPage() {
 
   function handleRemoveSubChip(subName: string) {
     setSubList((prev) => prev.filter((s) => s !== subName));
+    setEditingSubIdx(null);
+  }
+
+  function handleStartEditSub(idx: number) {
+    setEditingSubIdx(idx);
+    setEditingSubDraft(subList[idx] || '');
+  }
+
+  function handleConfirmEditSub(idx: number) {
+    const clean = editingSubDraft.trim().slice(0, 60);
+    const oldVal = subList[idx];
+    if (!clean || clean === oldVal) {
+      setEditingSubIdx(null);
+      return;
+    }
+    if (subList.some((s, i) => i !== idx && s.toLowerCase() === clean.toLowerCase())) {
+      setCatError(`Sub-kategori "${clean}" sudah ada di daftar.`);
+      return;
+    }
+    setCatError('');
+    setSubList((prev) => prev.map((s, i) => (i === idx ? clean : s)));
+    setSubOriginMap((prev) => {
+      const next = { ...prev };
+      const originalName = prev[oldVal] || oldVal;
+      delete next[oldVal];
+      next[clean] = originalName;
+      return next;
+    });
+    setEditingSubIdx(null);
+  }
+
+  function handleMoveSub(idx: number, dir: -1 | 1) {
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= subList.length) return;
+    setSubList((prev) => {
+      const next = [...prev];
+      const tmp = next[idx];
+      next[idx] = next[targetIdx];
+      next[targetIdx] = tmp;
+      return next;
+    });
+    setEditingSubIdx(null);
   }
 
   async function handleSaveCategory() {
@@ -300,6 +488,16 @@ export default function MasterDataPage() {
       finalSubs.push(pendingSub);
     }
 
+    const renamedSubs: Array<{ from: string; to: string }> = [];
+    if (editingCat) {
+      finalSubs.forEach((currentName) => {
+        const orig = subOriginMap[currentName];
+        if (orig && orig !== currentName) {
+          renamedSubs.push({ from: orig, to: currentName });
+        }
+      });
+    }
+
     setSavingCat(true);
     setCatError('');
     try {
@@ -311,7 +509,8 @@ export default function MasterDataPage() {
             type: catType,
             name: cleanName,
             color: catColor,
-            subCategories: finalSubs
+            subCategories: finalSubs,
+            ...(renamedSubs.length > 0 ? { renamedSubs } : {})
           })
         });
         const data = await res.json();
@@ -381,7 +580,7 @@ export default function MasterDataPage() {
   function openCreateWallet() {
     setEditingWallet(null);
     setWName('');
-    setWType('bank');
+    setWType(walletTypes[0]?.key || 'bank');
     setWInitBalance('');
     setWColor(CAT_COLORS[1]);
     setWalletError('');
@@ -391,7 +590,7 @@ export default function MasterDataPage() {
   function openEditWallet(w: WalletItem) {
     setEditingWallet(w);
     setWName(w.name);
-    setWType(w.type || 'other');
+    setWType(w.type || walletTypes[0]?.key || 'other');
     setWInitBalance(w.initialBalance ? formatNumericInput(w.initialBalance) : '');
     setWColor(w.color || CAT_COLORS[1]);
     setWalletError('');
@@ -481,6 +680,136 @@ export default function MasterDataPage() {
     }
   }
 
+  // ==================== HANDLERS MASTER ITEM UMUM ==================== //
+  function openCreateItem(grp: MasterItemGroup, initialName = '') {
+    setItemGroup(grp);
+    setEditingItem(null);
+    setMName(initialName);
+    setMColor(CAT_COLORS[grp === 'saving_category' ? 2 : grp === 'debt_category' ? 4 : 1]);
+    setMStatusType('info');
+    setItemError('');
+    setItemModalOpen(true);
+  }
+
+  function openEditItem(item: MasterItem) {
+    setItemGroup(item.group);
+    setEditingItem(item);
+    setMName(item.name);
+    setMColor(item.color || CAT_COLORS[0]);
+    setMStatusType(item.statusType || 'info');
+    setItemError('');
+    setItemModalOpen(true);
+  }
+
+  async function handleSaveItem() {
+    if (savingItem) return;
+    const cleanName = itemGroup === 'tag' ? mName.trim().replace(/^#+/, '') : mName.trim();
+    if (!cleanName) {
+      setItemError('Nama item wajib diisi.');
+      return;
+    }
+
+    setSavingItem(true);
+    setItemError('');
+    try {
+      if (editingItem) {
+        const res = await fetch(`/api/master/items/${editingItem.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: cleanName,
+            color: mColor,
+            ...(itemGroup === 'role_preset' ? { statusType: mStatusType } : {})
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal memperbarui item.');
+        notify(`"${cleanName}" berhasil diperbarui.`, 'success');
+      } else {
+        const res = await fetch('/api/master/items', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            group: itemGroup,
+            name: cleanName,
+            color: mColor,
+            ...(itemGroup === 'role_preset' ? { statusType: mStatusType } : {})
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal menambah item.');
+        notify(`"${cleanName}" berhasil ditambahkan.`, 'success');
+      }
+      setItemModalOpen(false);
+      await fetchDashboard({}, true);
+    } catch (err: any) {
+      setItemError(err?.message || 'Gagal menyimpan item.');
+    } finally {
+      setSavingItem(false);
+    }
+  }
+
+  async function handleRestoreItem(item: MasterItem) {
+    try {
+      const res = await fetch(`/api/master/items/${item.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: true })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal mengaktifkan kembali item.');
+      await fetchDashboard({}, true);
+      notify(`"${item.name}" diaktifkan kembali.`, 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Gagal mengaktifkan item.', 'error');
+    }
+  }
+
+  async function confirmDeleteItem() {
+    if (!deleteItemTarget || deleting) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/master/items/${deleteItemTarget.id}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus item.');
+      setDeleteItemTarget(null);
+      await fetchDashboard({}, true);
+      notify(data.message || 'Item dihapus.', data.archived ? 'info' : 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Gagal menghapus item.', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  // ==================== HANDLERS PRESET NOMINAL ==================== //
+  function addPresetValue(
+    raw: string,
+    setter: React.Dispatch<React.SetStateAction<number[]>>,
+    clearInput: () => void
+  ) {
+    const val = parseNumericInput(raw);
+    if (val <= 0) return;
+    setter((prev) => Array.from(new Set([...prev, val])).sort((a, b) => a - b).slice(0, 12));
+    clearInput();
+  }
+
+  async function handleSaveAllPresets() {
+    if (savingPresets) return;
+    setSavingPresets(true);
+    try {
+      await savePresets({
+        quickAmounts: draftQuick,
+        savingPresets: draftSavingPresets,
+        budgetPresets: draftBudgetPresets
+      });
+    } catch (err: any) {
+      notify(err?.message || 'Gagal menyimpan preset nominal.', 'error');
+    } finally {
+      setSavingPresets(false);
+    }
+  }
+
   if (!currentUser?.isAdmin) {
     return (
       <>
@@ -488,7 +817,7 @@ export default function MasterDataPage() {
         <LippoAlert
           severity="error"
           title="Akses Khusus Admin"
-          description="Pengelolaan Jenis Transaksi, Kategori, Sub-Kategori, dan Dompet hanya dapat dilakukan oleh Admin."
+          description="Pengelolaan Jenis Transaksi, Kategori, Sub-Kategori, Dompet, Kategori Saving/Hutang, Tag, dan Preset hanya dapat dilakukan oleh Admin."
           action={
             <Button component={Link} href="/" size="small" variant="outlined" color="secondary">
               Kembali ke Ringkasan
@@ -501,33 +830,178 @@ export default function MasterDataPage() {
 
   const allTypesList = transactionTypes.length > 0 ? transactionTypes : activeTransactionTypes;
 
+  function renderMasterItemGrid(
+    items: MasterItem[],
+    grp: MasterItemGroup,
+    emptyDesc: string,
+    showPrefixHash = false
+  ) {
+    if (items.length === 0) {
+      return (
+        <EmptyState
+          headingLevel="h3"
+          illustration={
+            <Box
+              sx={{
+                width: 52,
+                height: 52,
+                borderRadius: '50%',
+                bgcolor: 'var(--color-black-300)',
+                color: 'var(--color-text-secondary)',
+                display: 'grid',
+                placeItems: 'center'
+              }}
+            >
+              <IconTag size={26} />
+            </Box>
+          }
+          title={`Belum ada ${GROUP_META[grp].title}`}
+          description={emptyDesc}
+          action={
+            <Button
+              size="small"
+              variant="contained"
+              color="secondary"
+              startIcon={<IconPlus size={14} />}
+              onClick={() => openCreateItem(grp)}
+            >
+              Tambah {GROUP_META[grp].itemLabel}
+            </Button>
+          }
+        />
+      );
+    }
+
+    return (
+      <Box
+        sx={{
+          display: 'grid',
+          gap: 1.25,
+          gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }
+        }}
+      >
+        {items.map((item, idx) => {
+          const isArchived = item.active === false;
+          const isFallback = item.id.startsWith('fallback-');
+          return (
+            <Box
+              key={item.id}
+              sx={{
+                p: 1.5,
+                borderRadius: '10px',
+                border: '1px solid var(--color-black-400)',
+                bgcolor: 'var(--color-black-200)',
+                opacity: isArchived ? 0.65 : 1,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 1,
+                minWidth: 0
+              }}
+            >
+              <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+                <Box
+                  sx={{
+                    width: 12,
+                    height: 12,
+                    borderRadius: '50%',
+                    bgcolor: item.color || CAT_COLORS[0],
+                    flexShrink: 0
+                  }}
+                />
+                <Box sx={{ minWidth: 0 }}>
+                  <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
+                    <Typography noWrap sx={{ fontSize: '0.875rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                      {showPrefixHash ? `#${item.name}` : item.name}
+                    </Typography>
+                    {grp === 'role_preset' && item.statusType && (
+                      <StatusPill label={STATUS_STYLE_MAP[item.statusType].label} type={item.statusType} size="small" />
+                    )}
+                    {isArchived && <StatusPill label="Diarsipkan" type="neutral" size="small" />}
+                  </Stack>
+                  {grp === 'wallet_type' && (
+                    <Typography sx={{ fontSize: '0.7rem', color: 'var(--color-text-secondary)' }}>
+                      Kode: {item.key}
+                    </Typography>
+                  )}
+                </Box>
+              </Stack>
+
+              {!isFallback && (
+                <Stack direction="row" spacing={0.25} alignItems="center" sx={{ flexShrink: 0 }}>
+                  {isArchived ? (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      startIcon={<IconRestore size={13} />}
+                      onClick={() => handleRestoreItem(item)}
+                    >
+                      Aktifkan
+                    </Button>
+                  ) : (
+                    <>
+                      <Tooltip title="Naikkan urutan">
+                        <span>
+                          <IconButton
+                            size="small"
+                            disabled={idx === 0 || Boolean(reorderingId)}
+                            onClick={() => handleReorder('/api/master/items', item.id, 'up')}
+                          >
+                            <IconUp size={14} />
+                          </IconButton>
+                        </span>
+                      </Tooltip>
+                      <Tooltip title="Turunkan urutan">
+                        <span>
+                          <IconButton
+                            size="small"
+                            disabled={idx === items.length - 1 || Boolean(reorderingId)}
+                            onClick={() => handleReorder('/api/master/items', item.id, 'down')}
+                          >
+                            <IconDown size={14} />
+                          </IconButton>
+                        </span>
+                      </Tooltip>
+                      <Tooltip title="Edit">
+                        <IconButton size="small" onClick={() => openEditItem(item)}>
+                          <IconPencil size={15} />
+                        </IconButton>
+                      </Tooltip>
+                      <Tooltip title="Hapus / Arsipkan">
+                        <IconButton
+                          size="small"
+                          sx={{ color: 'var(--color-status-error-text)' }}
+                          onClick={() => setDeleteItemTarget(item)}
+                        >
+                          <IconTrash size={15} />
+                        </IconButton>
+                      </Tooltip>
+                    </>
+                  )}
+                </Stack>
+              )}
+            </Box>
+          );
+        })}
+      </Box>
+    );
+  }
+
   return (
     <>
       <PageHeader
         title="Master Data"
-        description="Kelola Jenis Transaksi, Kategori, Sub-Kategori, dan Dompet secara fleksibel sesuai kebutuhan keluarga"
+        description="Pusat kustomisasi seluruh item sistem: Jenis, Kategori, Sub-Kategori, Dompet & Tipe Dompet, Saving, Hutang, Tag, Role, dan Preset Nominal"
         actions={
           activeTab === 'types' ? (
-            <Button
-              size="small"
-              variant="contained"
-              color="secondary"
-              startIcon={<IconPlus size={15} />}
-              onClick={openCreateType}
-            >
+            <Button size="small" variant="contained" color="secondary" startIcon={<IconPlus size={15} />} onClick={openCreateType}>
               Tambah Jenis
             </Button>
           ) : activeTab === 'wallets' ? (
-            <Button
-              size="small"
-              variant="contained"
-              color="secondary"
-              startIcon={<IconPlus size={15} />}
-              onClick={openCreateWallet}
-            >
+            <Button size="small" variant="contained" color="secondary" startIcon={<IconPlus size={15} />} onClick={openCreateWallet}>
               Tambah Dompet
             </Button>
-          ) : (
+          ) : activeTab === 'categories' ? (
             <Button
               size="small"
               variant="contained"
@@ -537,12 +1011,32 @@ export default function MasterDataPage() {
             >
               Tambah Kategori
             </Button>
+          ) : activeTab === 'saving-debt' ? (
+            <Button
+              size="small"
+              variant="contained"
+              color="secondary"
+              startIcon={<IconPlus size={15} />}
+              onClick={() => openCreateItem('saving_category')}
+            >
+              Tambah Kategori Saving
+            </Button>
+          ) : (
+            <Button
+              size="small"
+              variant="contained"
+              color="secondary"
+              startIcon={<IconPlus size={15} />}
+              onClick={() => openCreateItem('tag')}
+            >
+              Tambah Tag
+            </Button>
           )
         }
       />
 
       <FormStack>
-        <Box sx={{ borderBottom: '1px solid var(--color-black-400)' }}>
+        <Box sx={{ borderBottom: '1px solid var(--color-black-400)', overflowX: 'auto' }}>
           <LippoTabs
             id="master-data-tabs"
             level="page"
@@ -552,7 +1046,9 @@ export default function MasterDataPage() {
             items={[
               { value: 'types', label: 'Jenis', icon: <IconTag size={15} /> },
               { value: 'categories', label: 'Kategori', icon: <IconFolders size={15} /> },
-              { value: 'wallets', label: 'Dompet', icon: <IconWallet size={15} /> }
+              { value: 'wallets', label: 'Dompet', icon: <IconWallet size={15} /> },
+              { value: 'saving-debt', label: 'Saving & Hutang', icon: <IconPiggy size={15} /> },
+              { value: 'presets', label: 'Tag & Preset', icon: <IconSliders size={15} /> }
             ]}
           />
         </Box>
@@ -561,7 +1057,7 @@ export default function MasterDataPage() {
         {activeTab === 'types' && (
           <FormSection
             title="Master Jenis Transaksi"
-            subtitle="Pisahkan Pengeluaran Harian, Bills / Tagihan Bulanan, Savings / Invest, Pemasukan, atau tambah jenis custom sendiri (mis. Financial Goals, Usaha)."
+            subtitle="Semua pilihan jenis di Ringkasan, Rutin, Tabungan, Hutang, dan Analitik mengikuti daftar ini. Anda bisa menambah, mengedit, mengubah warna, dan mengatur urutannya."
           >
             <Box
               sx={{
@@ -570,7 +1066,7 @@ export default function MasterDataPage() {
                 gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }
               }}
             >
-              {allTypesList.map((t) => {
+              {allTypesList.map((t, idx) => {
                 const isArchived = t.active === false;
                 const linkedCats = catCountByType[t.key] || 0;
                 return (
@@ -590,20 +1086,9 @@ export default function MasterDataPage() {
                   >
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={1}>
                       <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
-                        <Box
-                          sx={{
-                            width: 14,
-                            height: 14,
-                            borderRadius: '50%',
-                            bgcolor: t.color,
-                            flexShrink: 0
-                          }}
-                        />
+                        <Box sx={{ width: 14, height: 14, borderRadius: '50%', bgcolor: t.color, flexShrink: 0 }} />
                         <Box sx={{ minWidth: 0 }}>
-                          <Typography
-                            noWrap
-                            sx={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--color-text-primary)' }}
-                          >
+                          <Typography noWrap sx={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
                             {t.name}
                           </Typography>
                           <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
@@ -612,18 +1097,35 @@ export default function MasterDataPage() {
                         </Box>
                       </Stack>
 
-                      <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
+                      <Stack direction="row" spacing={0.25} sx={{ flexShrink: 0 }}>
                         {isArchived ? (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            startIcon={<IconRestore size={14} />}
-                            onClick={() => handleRestoreType(t)}
-                          >
+                          <Button size="small" variant="outlined" startIcon={<IconRestore size={14} />} onClick={() => handleRestoreType(t)}>
                             Aktifkan
                           </Button>
                         ) : (
                           <>
+                            <Tooltip title="Naikkan urutan">
+                              <span>
+                                <IconButton
+                                  size="small"
+                                  disabled={idx === 0 || Boolean(reorderingId)}
+                                  onClick={() => handleReorder('/api/master/types', t.id, 'up')}
+                                >
+                                  <IconUp size={15} />
+                                </IconButton>
+                              </span>
+                            </Tooltip>
+                            <Tooltip title="Turunkan urutan">
+                              <span>
+                                <IconButton
+                                  size="small"
+                                  disabled={idx === allTypesList.length - 1 || Boolean(reorderingId)}
+                                  onClick={() => handleReorder('/api/master/types', t.id, 'down')}
+                                >
+                                  <IconDown size={15} />
+                                </IconButton>
+                              </span>
+                            </Tooltip>
                             <Tooltip title="Edit jenis">
                               <IconButton size="small" onClick={() => openEditType(t)}>
                                 <IconPencil size={16} />
@@ -684,9 +1186,8 @@ export default function MasterDataPage() {
         {activeTab === 'categories' && (
           <FormSection
             title={`Master Kategori — ${selectedTypeObj?.name || selectedCatTypeKey}`}
-            subtitle="Pilih jenis di bawah untuk melihat atau menambah kategori & sub-kategori. Mengubah nama atau memindah jenis kategori otomatis menyelaraskan transaksi lama."
+            subtitle="Edit nama kategori, rename sub-kategori langsung di dalam modal edit (histori otomatis sinkron), pindah jenis, dan atur urutan tampilnya."
           >
-            {/* Selector Jenis Transaksi */}
             <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mb: 2 }}>
               {allTypesList
                 .filter((t) => t.active !== false || t.key === selectedCatTypeKey)
@@ -769,7 +1270,7 @@ export default function MasterDataPage() {
                   gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }
                 }}
               >
-                {displayedCategories.map((cat) => {
+                {displayedCategories.map((cat, idx) => {
                   const isArchived = cat.active === false;
                   return (
                     <Box
@@ -797,16 +1298,13 @@ export default function MasterDataPage() {
                               flexShrink: 0
                             }}
                           />
-                          <Typography
-                            noWrap
-                            sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-text-primary)' }}
-                          >
+                          <Typography noWrap sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
                             {cat.name}
                           </Typography>
                           {isArchived && <StatusPill label="Diarsipkan" type="neutral" />}
                         </Stack>
 
-                        <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
+                        <Stack direction="row" spacing={0.25} sx={{ flexShrink: 0 }}>
                           {isArchived ? (
                             <Button
                               size="small"
@@ -818,6 +1316,28 @@ export default function MasterDataPage() {
                             </Button>
                           ) : (
                             <>
+                              <Tooltip title="Naikkan urutan">
+                                <span>
+                                  <IconButton
+                                    size="small"
+                                    disabled={idx === 0 || Boolean(reorderingId)}
+                                    onClick={() => handleReorder('/api/master/categories', cat.id, 'up')}
+                                  >
+                                    <IconUp size={15} />
+                                  </IconButton>
+                                </span>
+                              </Tooltip>
+                              <Tooltip title="Turunkan urutan">
+                                <span>
+                                  <IconButton
+                                    size="small"
+                                    disabled={idx === displayedCategories.length - 1 || Boolean(reorderingId)}
+                                    onClick={() => handleReorder('/api/master/categories', cat.id, 'down')}
+                                  >
+                                    <IconDown size={15} />
+                                  </IconButton>
+                                </span>
+                              </Tooltip>
                               <Tooltip title="Edit kategori & sub-kategori">
                                 <IconButton size="small" onClick={() => openEditCategory(cat)}>
                                   <IconPencil size={16} />
@@ -867,131 +1387,494 @@ export default function MasterDataPage() {
           </FormSection>
         )}
 
-        {/* ==================== TAB 3: MASTER DOMPET ==================== */}
+        {/* ==================== TAB 3: MASTER DOMPET & TIPE DOMPET ==================== */}
         {activeTab === 'wallets' && (
-          <FormSection
-            title="Master Dompet / Sumber Dana"
-            subtitle="Kelola rekening bank, tunai, e-wallet, atau kartu kredit keluarga beserta saldo awalnya."
-          >
-            {wallets.length === 0 ? (
-              <EmptyState
-                headingLevel="h3"
-                illustration={
-                  <Box
-                    sx={{
-                      width: 56,
-                      height: 56,
-                      borderRadius: '50%',
-                      bgcolor: 'var(--color-black-300)',
-                      color: 'var(--color-text-secondary)',
-                      display: 'grid',
-                      placeItems: 'center'
-                    }}
-                  >
-                    <IconWallet size={28} />
-                  </Box>
-                }
-                title="Belum ada dompet"
-                description="Tambahkan dompet atau rekening untuk mulai melacak saldo."
-              />
-            ) : (
-              <Box
-                sx={{
-                  display: 'grid',
-                  gap: 1.5,
-                  gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }
-                }}
-              >
-                {wallets.map((w) => {
-                  const isArchived = w.active === false;
-                  const bal = balanceByWallet[w.name];
-                  const typeLabel = WALLET_TYPES.find((wt) => wt.value === w.type)?.label || 'Lainnya';
-                  return (
+          <>
+            <FormSection
+              title="Master Dompet / Sumber Dana"
+              subtitle="Kelola rekening bank, tunai, e-wallet, investasi, atau kartu kredit keluarga beserta saldo awal dan urutan tampilnya."
+            >
+              {wallets.length === 0 ? (
+                <EmptyState
+                  headingLevel="h3"
+                  illustration={
                     <Box
-                      key={w.id}
                       sx={{
-                        p: 2,
-                        borderRadius: '10px',
-                        border: '1px solid var(--color-black-400)',
-                        bgcolor: 'var(--color-black-200)',
-                        opacity: isArchived ? 0.65 : 1,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 1.25,
-                        minWidth: 0
+                        width: 56,
+                        height: 56,
+                        borderRadius: '50%',
+                        bgcolor: 'var(--color-black-300)',
+                        color: 'var(--color-text-secondary)',
+                        display: 'grid',
+                        placeItems: 'center'
                       }}
                     >
-                      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                        <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
-                          <IconWallet size={18} color={w.color || CAT_COLORS[1]} />
-                          <Box sx={{ minWidth: 0 }}>
-                            <Typography
-                              noWrap
-                              sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-text-primary)' }}
-                            >
-                              {w.name}
-                            </Typography>
-                            <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                              {typeLabel} • Saldo Awal: {formatRupiah(w.initialBalance)}
-                            </Typography>
-                          </Box>
-                        </Stack>
-
-                        <Stack direction="row" spacing={0.5} sx={{ flexShrink: 0 }}>
-                          {isArchived ? (
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              startIcon={<IconRestore size={14} />}
-                              onClick={() => handleRestoreWallet(w)}
-                            >
-                              Aktifkan
-                            </Button>
-                          ) : (
-                            <>
-                              <Tooltip title="Edit dompet">
-                                <IconButton size="small" onClick={() => openEditWallet(w)}>
-                                  <IconPencil size={16} />
-                                </IconButton>
-                              </Tooltip>
-                              <Tooltip title="Hapus / Arsipkan dompet">
-                                <IconButton
-                                  size="small"
-                                  sx={{ color: 'var(--color-status-error-text)' }}
-                                  onClick={() => setDeleteWalletTarget(w)}
-                                >
-                                  <IconTrash size={16} />
-                                </IconButton>
-                              </Tooltip>
-                            </>
-                          )}
-                        </Stack>
-                      </Stack>
-
-                      <Stack direction="row" justifyContent="space-between" alignItems="center">
-                        <Typography sx={{ fontSize: '0.78rem', color: 'var(--color-text-secondary)' }}>
-                          Saldo Aktual
-                        </Typography>
-                        <Typography
-                          sx={{
-                            fontSize: '0.9375rem',
-                            fontWeight: 700,
-                            fontVariantNumeric: 'tabular-nums',
-                            color:
-                              (bal?.balance ?? w.initialBalance) < 0
-                                ? 'var(--color-status-error-text)'
-                                : 'var(--color-text-primary)'
-                          }}
-                        >
-                          {formatRupiah(bal?.balance ?? w.initialBalance)}
-                        </Typography>
-                      </Stack>
+                      <IconWallet size={28} />
                     </Box>
-                  );
-                })}
-              </Box>
-            )}
-          </FormSection>
+                  }
+                  title="Belum ada dompet"
+                  description="Tambahkan dompet atau rekening untuk mulai melacak saldo."
+                />
+              ) : (
+                <Box
+                  sx={{
+                    display: 'grid',
+                    gap: 1.5,
+                    gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }
+                  }}
+                >
+                  {wallets.map((w, idx) => {
+                    const isArchived = w.active === false;
+                    const bal = balanceByWallet[w.name];
+                    const typeLabel = getWalletTypeLabel(w.type);
+                    return (
+                      <Box
+                        key={w.id}
+                        sx={{
+                          p: 2,
+                          borderRadius: '10px',
+                          border: '1px solid var(--color-black-400)',
+                          bgcolor: 'var(--color-black-200)',
+                          opacity: isArchived ? 0.65 : 1,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 1.25,
+                          minWidth: 0
+                        }}
+                      >
+                        <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
+                          <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
+                            <IconWallet size={18} color={w.color || CAT_COLORS[1]} />
+                            <Box sx={{ minWidth: 0 }}>
+                              <Typography noWrap sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                                {w.name}
+                              </Typography>
+                              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                                {typeLabel} • Saldo Awal: {formatRupiah(w.initialBalance)}
+                              </Typography>
+                            </Box>
+                          </Stack>
+
+                          <Stack direction="row" spacing={0.25} sx={{ flexShrink: 0 }}>
+                            {isArchived ? (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                startIcon={<IconRestore size={14} />}
+                                onClick={() => handleRestoreWallet(w)}
+                              >
+                                Aktifkan
+                              </Button>
+                            ) : (
+                              <>
+                                <Tooltip title="Naikkan urutan">
+                                  <span>
+                                    <IconButton
+                                      size="small"
+                                      disabled={idx === 0 || Boolean(reorderingId)}
+                                      onClick={() => handleReorder('/api/master/wallets', w.id, 'up')}
+                                    >
+                                      <IconUp size={15} />
+                                    </IconButton>
+                                  </span>
+                                </Tooltip>
+                                <Tooltip title="Turunkan urutan">
+                                  <span>
+                                    <IconButton
+                                      size="small"
+                                      disabled={idx === wallets.length - 1 || Boolean(reorderingId)}
+                                      onClick={() => handleReorder('/api/master/wallets', w.id, 'down')}
+                                    >
+                                      <IconDown size={15} />
+                                    </IconButton>
+                                  </span>
+                                </Tooltip>
+                                <Tooltip title="Edit dompet">
+                                  <IconButton size="small" onClick={() => openEditWallet(w)}>
+                                    <IconPencil size={16} />
+                                  </IconButton>
+                                </Tooltip>
+                                <Tooltip title="Hapus / Arsipkan dompet">
+                                  <IconButton
+                                    size="small"
+                                    sx={{ color: 'var(--color-status-error-text)' }}
+                                    onClick={() => setDeleteWalletTarget(w)}
+                                  >
+                                    <IconTrash size={16} />
+                                  </IconButton>
+                                </Tooltip>
+                              </>
+                            )}
+                          </Stack>
+                        </Stack>
+
+                        <Stack direction="row" justifyContent="space-between" alignItems="center">
+                          <Typography sx={{ fontSize: '0.78rem', color: 'var(--color-text-secondary)' }}>
+                            Saldo Aktual
+                          </Typography>
+                          <Typography
+                            sx={{
+                              fontSize: '0.9375rem',
+                              fontWeight: 700,
+                              fontVariantNumeric: 'tabular-nums',
+                              color:
+                                (bal?.balance ?? w.initialBalance) < 0
+                                  ? 'var(--color-status-error-text)'
+                                  : 'var(--color-text-primary)'
+                            }}
+                          >
+                            {formatRupiah(bal?.balance ?? w.initialBalance)}
+                          </Typography>
+                        </Stack>
+                      </Box>
+                    );
+                  })}
+                </Box>
+              )}
+            </FormSection>
+
+            <FormSection
+              title="Master Tipe Dompet"
+              subtitle="Kustomisasi klasifikasi dompet (mis. Rekening Syariah, Investasi / RDN, Emas, Deposito, PayLater)."
+              actions={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="secondary"
+                  startIcon={<IconPlus size={14} />}
+                  onClick={() => openCreateItem('wallet_type')}
+                >
+                  Tambah Tipe Dompet
+                </Button>
+              }
+            >
+              {renderMasterItemGrid(
+                allWalletTypes,
+                'wallet_type',
+                'Tambahkan tipe dompet untuk mengelompokkan rekening & sumber dana.'
+              )}
+            </FormSection>
+          </>
+        )}
+
+        {/* ==================== TAB 4: MASTER SAVING & HUTANG ==================== */}
+        {activeTab === 'saving-debt' && (
+          <>
+            <FormSection
+              title="Master Kategori Saving / Tabungan"
+              subtitle="Seluruh kategori kantong di halaman Saving & Tabungan mengikuti daftar ini. Mengubah nama otomatis menyelaraskan kantong tabungan yang ada."
+              actions={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="secondary"
+                  startIcon={<IconPlus size={14} />}
+                  onClick={() => openCreateItem('saving_category')}
+                >
+                  Tambah Kategori Saving
+                </Button>
+              }
+            >
+              {renderMasterItemGrid(
+                allSavingCategories,
+                'saving_category',
+                'Tambahkan kategori tujuan tabungan seperti Dana Darurat, Tabungan Nikah, atau DP Rumah.'
+              )}
+            </FormSection>
+
+            <FormSection
+              title="Master Kategori Hutang & Piutang"
+              subtitle="Kelompokkan catatan hutang & piutang (Cicilan Barang, KPR, Kartu Kredit, Talangan, dll.). Mengubah nama otomatis menyelaraskan catatan yang ada."
+              actions={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="secondary"
+                  startIcon={<IconPlus size={14} />}
+                  onClick={() => openCreateItem('debt_category')}
+                >
+                  Tambah Kategori Hutang
+                </Button>
+              }
+            >
+              {renderMasterItemGrid(
+                allDebtCategories,
+                'debt_category',
+                'Tambahkan kategori hutang dan piutang agar mudah difilter dan dianalisis.'
+              )}
+            </FormSection>
+          </>
+        )}
+
+        {/* ==================== TAB 5: TAG, ROLE PRESET & NOMINAL CEPAT ==================== */}
+        {activeTab === 'presets' && (
+          <>
+            <FormSection
+              title="Master Tag / Event (#Tag)"
+              subtitle="Kelola daftar #Tag untuk transaksi & tagihan rutin. Rename tag otomatis memperbarui seluruh transaksi lama yang menggunakan tag tersebut."
+              actions={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="secondary"
+                  startIcon={<IconPlus size={14} />}
+                  onClick={() => openCreateItem('tag')}
+                >
+                  Tambah Tag
+                </Button>
+              }
+            >
+              {unregisteredTags.length > 0 && (
+                <Box
+                  sx={{
+                    p: 1.5,
+                    mb: 2,
+                    borderRadius: '8px',
+                    bgcolor: 'var(--color-black-200)',
+                    border: '1px solid var(--color-black-400)'
+                  }}
+                >
+                  <Typography sx={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--color-text-primary)', mb: 0.75 }}>
+                    Tag sudah terpakai di riwayat (klik untuk daftarkan ke Master agar mudah di-rename):
+                  </Typography>
+                  <Stack direction="row" flexWrap="wrap" gap={0.75}>
+                    {unregisteredTags.map((t) => (
+                      <Chip
+                        key={t}
+                        size="small"
+                        clickable
+                        icon={<IconHash size={12} />}
+                        label={`${t} (+ Master)`}
+                        onClick={() => openCreateItem('tag', t)}
+                        sx={{
+                          bgcolor: 'var(--color-background-primary)',
+                          border: '1px solid var(--color-black-400)',
+                          color: 'var(--color-text-primary)',
+                          '&:focus, &.Mui-focusVisible': { bgcolor: 'var(--color-background-primary)' }
+                        }}
+                      />
+                    ))}
+                  </Stack>
+                </Box>
+              )}
+
+              {renderMasterItemGrid(
+                allMasterTags,
+                'tag',
+                'Tambahkan tag seperti #Nikah, #Liburan, #Renovasi agar mudah dipilih 1 klik di formulir.',
+                true
+              )}
+            </FormSection>
+
+            <FormSection
+              title="Master Preset Role Anggota"
+              subtitle="Pilihan role cepat yang muncul saat membuat atau mengedit akun anggota di Manajemen User."
+              actions={
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="secondary"
+                  startIcon={<IconPlus size={14} />}
+                  onClick={() => openCreateItem('role_preset')}
+                >
+                  Tambah Preset Role
+                </Button>
+              }
+            >
+              {renderMasterItemGrid(
+                allRolePresets,
+                'role_preset',
+                'Tambahkan preset role seperti Suami, Istri, Anak, Orang Tua, atau Bisnis.'
+              )}
+            </FormSection>
+
+            <FormSection
+              title="Preset Nominal Cepat (Quick Amounts)"
+              subtitle="Sesuaikan tombol angka cepat yang tampil di form Tambah Transaksi, Tagihan Rutin, Setor/Tarik Saving, dan Target Budget."
+              actions={
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="secondary"
+                  disabled={savingPresets}
+                  startIcon={savingPresets ? <CircularProgress size={14} color="inherit" /> : <IconSave size={14} />}
+                  onClick={handleSaveAllPresets}
+                >
+                  {savingPresets ? 'Menyimpan...' : 'Simpan Preset'}
+                </Button>
+              }
+            >
+              <Stack spacing={2.5}>
+                {/* 1. Transaksi & Rutin */}
+                <Box>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} sx={{ mb: 1 }}>
+                    <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                      Nominal Cepat Transaksi & Rutin
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="text"
+                      color="inherit"
+                      onClick={() => setDraftQuick([...QUICK_AMOUNTS])}
+                      sx={{ fontSize: '0.72rem' }}
+                    >
+                      Reset Default
+                    </Button>
+                  </Stack>
+                  <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mb: 1.25 }}>
+                    {draftQuick.map((val) => (
+                      <Chip
+                        key={val}
+                        size="small"
+                        label={`+${formatCompactRupiah(val)} (${formatRupiah(val)})`}
+                        onDelete={
+                          draftQuick.length > 1
+                            ? () => setDraftQuick((prev) => prev.filter((x) => x !== val))
+                            : undefined
+                        }
+                        sx={{ bgcolor: 'var(--color-black-200)', border: '1px solid var(--color-black-400)' }}
+                      />
+                    ))}
+                  </Stack>
+                  <Stack direction="row" spacing={1} alignItems="center" sx={{ maxWidth: 380 }}>
+                    <Field
+                      size="small"
+                      prefix="Rp"
+                      placeholder="Contoh: 25.000"
+                      value={newQuickVal}
+                      onChange={(e) => setNewQuickVal(formatNumericInput(e.target.value))}
+                      inputProps={{ inputMode: 'numeric' }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addPresetValue(newQuickVal, setDraftQuick, () => setNewQuickVal(''));
+                        }
+                      }}
+                    />
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => addPresetValue(newQuickVal, setDraftQuick, () => setNewQuickVal(''))}
+                    >
+                      Tambah
+                    </Button>
+                  </Stack>
+                </Box>
+
+                {/* 2. Saving / Tabungan */}
+                <Box sx={{ pt: 2, borderTop: '1px solid var(--color-black-400)' }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} sx={{ mb: 1 }}>
+                    <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                      Nominal Cepat Setor / Tarik Tabungan
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="text"
+                      color="inherit"
+                      onClick={() => setDraftSavingPresets([...DEFAULT_SAVING_PRESETS])}
+                      sx={{ fontSize: '0.72rem' }}
+                    >
+                      Reset Default
+                    </Button>
+                  </Stack>
+                  <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mb: 1.25 }}>
+                    {draftSavingPresets.map((val) => (
+                      <Chip
+                        key={val}
+                        size="small"
+                        label={`+${formatCompactRupiah(val)} (${formatRupiah(val)})`}
+                        onDelete={
+                          draftSavingPresets.length > 1
+                            ? () => setDraftSavingPresets((prev) => prev.filter((x) => x !== val))
+                            : undefined
+                        }
+                        sx={{ bgcolor: 'var(--color-black-200)', border: '1px solid var(--color-black-400)' }}
+                      />
+                    ))}
+                  </Stack>
+                  <Stack direction="row" spacing={1} alignItems="center" sx={{ maxWidth: 380 }}>
+                    <Field
+                      size="small"
+                      prefix="Rp"
+                      placeholder="Contoh: 2.000.000"
+                      value={newSavingPresetVal}
+                      onChange={(e) => setNewSavingPresetVal(formatNumericInput(e.target.value))}
+                      inputProps={{ inputMode: 'numeric' }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addPresetValue(newSavingPresetVal, setDraftSavingPresets, () => setNewSavingPresetVal(''));
+                        }
+                      }}
+                    />
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => addPresetValue(newSavingPresetVal, setDraftSavingPresets, () => setNewSavingPresetVal(''))}
+                    >
+                      Tambah
+                    </Button>
+                  </Stack>
+                </Box>
+
+                {/* 3. Target Budget */}
+                <Box sx={{ pt: 2, borderTop: '1px solid var(--color-black-400)' }}>
+                  <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1} sx={{ mb: 1 }}>
+                    <Typography sx={{ fontSize: '0.84rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                      Preset Target Budget Bulanan
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="text"
+                      color="inherit"
+                      onClick={() => setDraftBudgetPresets([...DEFAULT_BUDGET_PRESETS])}
+                      sx={{ fontSize: '0.72rem' }}
+                    >
+                      Reset Default
+                    </Button>
+                  </Stack>
+                  <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mb: 1.25 }}>
+                    {draftBudgetPresets.map((val) => (
+                      <Chip
+                        key={val}
+                        size="small"
+                        label={`Rp ${formatCompactRupiah(val)}`}
+                        onDelete={
+                          draftBudgetPresets.length > 1
+                            ? () => setDraftBudgetPresets((prev) => prev.filter((x) => x !== val))
+                            : undefined
+                        }
+                        sx={{ bgcolor: 'var(--color-black-200)', border: '1px solid var(--color-black-400)' }}
+                      />
+                    ))}
+                  </Stack>
+                  <Stack direction="row" spacing={1} alignItems="center" sx={{ maxWidth: 380 }}>
+                    <Field
+                      size="small"
+                      prefix="Rp"
+                      placeholder="Contoh: 12.000.000"
+                      value={newBudgetPresetVal}
+                      onChange={(e) => setNewBudgetPresetVal(formatNumericInput(e.target.value))}
+                      inputProps={{ inputMode: 'numeric' }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addPresetValue(newBudgetPresetVal, setDraftBudgetPresets, () => setNewBudgetPresetVal(''));
+                        }
+                      }}
+                    />
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => addPresetValue(newBudgetPresetVal, setDraftBudgetPresets, () => setNewBudgetPresetVal(''))}
+                    >
+                      Tambah
+                    </Button>
+                  </Stack>
+                </Box>
+              </Stack>
+            </FormSection>
+          </>
         )}
       </FormStack>
 
@@ -1078,8 +1961,7 @@ export default function MasterDataPage() {
                       Masuk Pengeluaran Operasional & Rata-rata / Hari
                     </Typography>
                     <Typography sx={{ fontSize: '0.73rem', color: 'var(--color-text-secondary)' }}>
-                      Aktifkan hanya untuk belanja harian (makan, jajan, transport). Matikan untuk Bills & Savings agar
-                      rata-rata harian tetap akurat.
+                      Aktifkan hanya untuk belanja harian (makan, jajan, transport). Matikan untuk Bills & Savings agar rata-rata harian tetap akurat.
                     </Typography>
                   </Box>
                 }
@@ -1110,39 +1992,16 @@ export default function MasterDataPage() {
             </Box>
           )}
 
-          <Box>
-            <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-text-primary)', mb: 1 }}>
-              Warna Identitas
-            </Typography>
-            <Stack direction="row" flexWrap="wrap" gap={1}>
-              {CAT_COLORS.map((hex) => (
-                <Box
-                  key={hex}
-                  component="button"
-                  type="button"
-                  onClick={() => setTColor(hex)}
-                  aria-label={`Pilih warna ${hex}`}
-                  sx={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: '50%',
-                    bgcolor: hex,
-                    cursor: 'pointer',
-                    border: tColor === hex ? '3px solid var(--color-text-primary)' : '2px solid transparent'
-                  }}
-                />
-              ))}
-            </Stack>
-          </Box>
+          <ColorPickerField label="Warna Identitas" value={tColor} onChange={setTColor} />
         </Stack>
       </LippoDialog>
 
-      {/* ==================== MODAL TAMBAH / EDIT KATEGORI ==================== */}
+      {/* ==================== MODAL TAMBAH / EDIT KATEGORI & SUB-KATEGORI ==================== */}
       <LippoDialog
         open={catModalOpen}
         onClose={() => !savingCat && setCatModalOpen(false)}
         title={editingCat ? `Edit Kategori: ${editingCat.name}` : 'Tambah Kategori Baru'}
-        description="Anda dapat memindahkan kategori ke jenis lain (mis. ke Bills atau Savings) dan transaksi lama ikut tersinkron otomatis."
+        description="Ubah nama kategori, pindah jenis, atau klik ikon pensil pada sub-kategori untuk mengganti namanya — semua transaksi & jadwal rutin lama ikut tersinkron otomatis."
         actions={
           <Stack direction="row" spacing={1}>
             <Button size="small" variant="outlined" disabled={savingCat} onClick={() => setCatModalOpen(false)}>
@@ -1185,13 +2044,13 @@ export default function MasterDataPage() {
 
           <Box>
             <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-text-primary)', mb: 0.75 }}>
-              Sub-Kategori (opsional)
+              Sub-Kategori (opsional — bisa tambah, edit nama, urutkan, atau hapus)
             </Typography>
             <Stack direction="row" spacing={1} alignItems="center">
               <Box sx={{ flex: 1 }}>
                 <Field
                   size="small"
-                  placeholder="Ketik sub-kategori lalu tekan Enter atau Tambah"
+                  placeholder="Ketik sub-kategori baru lalu tekan Enter / Tambah"
                   value={newSubInput}
                   onChange={(e) => setNewSubInput(e.target.value)}
                   onKeyDown={(e) => {
@@ -1206,49 +2065,81 @@ export default function MasterDataPage() {
                 Tambah
               </Button>
             </Stack>
+
             {subList.length > 0 && (
-              <Stack direction="row" flexWrap="wrap" gap={0.75} sx={{ mt: 1.25 }}>
-                {subList.map((sub) => (
-                  <Chip
-                    key={sub}
-                    size="small"
-                    label={sub}
-                    onDelete={() => handleRemoveSubChip(sub)}
+              <Stack spacing={0.75} sx={{ mt: 1.25 }}>
+                {subList.map((sub, idx) => (
+                  <Box
+                    key={`${sub}-${idx}`}
                     sx={{
+                      px: 1.25,
+                      py: 0.75,
+                      borderRadius: '8px',
                       bgcolor: 'var(--color-black-200)',
                       border: '1px solid var(--color-black-400)',
-                      color: 'var(--color-text-primary)'
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 1
                     }}
-                  />
+                  >
+                    {editingSubIdx === idx ? (
+                      <Stack direction="row" spacing={0.75} alignItems="center" sx={{ flex: 1 }}>
+                        <Box sx={{ flex: 1 }}>
+                          <Field
+                            size="small"
+                            value={editingSubDraft}
+                            onChange={(e) => setEditingSubDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleConfirmEditSub(idx);
+                              } else if (e.key === 'Escape') {
+                                setEditingSubIdx(null);
+                              }
+                            }}
+                          />
+                        </Box>
+                        <IconButton size="small" color="secondary" onClick={() => handleConfirmEditSub(idx)} aria-label="Simpan sub-kategori">
+                          <IconCheck size={15} />
+                        </IconButton>
+                        <IconButton size="small" onClick={() => setEditingSubIdx(null)} aria-label="Batal edit sub-kategori">
+                          <IconClose size={15} />
+                        </IconButton>
+                      </Stack>
+                    ) : (
+                      <>
+                        <Typography sx={{ fontSize: '0.82rem', fontWeight: 500, color: 'var(--color-text-primary)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {sub}
+                        </Typography>
+                        <Stack direction="row" spacing={0.25} sx={{ flexShrink: 0 }}>
+                          <IconButton size="small" disabled={idx === 0} onClick={() => handleMoveSub(idx, -1)} aria-label="Naikkan sub-kategori">
+                            <IconUp size={13} />
+                          </IconButton>
+                          <IconButton size="small" disabled={idx === subList.length - 1} onClick={() => handleMoveSub(idx, 1)} aria-label="Turunkan sub-kategori">
+                            <IconDown size={13} />
+                          </IconButton>
+                          <IconButton size="small" onClick={() => handleStartEditSub(idx)} aria-label={`Edit ${sub}`}>
+                            <IconPencil size={14} />
+                          </IconButton>
+                          <IconButton
+                            size="small"
+                            sx={{ color: 'var(--color-status-error-text)' }}
+                            onClick={() => handleRemoveSubChip(sub)}
+                            aria-label={`Hapus ${sub}`}
+                          >
+                            <IconTrash size={14} />
+                          </IconButton>
+                        </Stack>
+                      </>
+                    )}
+                  </Box>
                 ))}
               </Stack>
             )}
           </Box>
 
-          <Box>
-            <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-text-primary)', mb: 1 }}>
-              Warna Kategori
-            </Typography>
-            <Stack direction="row" flexWrap="wrap" gap={1}>
-              {CAT_COLORS.map((hex) => (
-                <Box
-                  key={hex}
-                  component="button"
-                  type="button"
-                  onClick={() => setCatColor(hex)}
-                  aria-label={`Pilih warna ${hex}`}
-                  sx={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: '50%',
-                    bgcolor: hex,
-                    cursor: 'pointer',
-                    border: catColor === hex ? '3px solid var(--color-text-primary)' : '2px solid transparent'
-                  }}
-                />
-              ))}
-            </Stack>
-          </Box>
+          <ColorPickerField label="Warna Kategori" value={catColor} onChange={setCatColor} />
         </Stack>
       </LippoDialog>
 
@@ -1257,6 +2148,7 @@ export default function MasterDataPage() {
         open={walletModalOpen}
         onClose={() => !savingWallet && setWalletModalOpen(false)}
         title={editingWallet ? `Edit Dompet: ${editingWallet.name}` : 'Tambah Dompet / Sumber Dana'}
+        description="Nama dompet yang diubah otomatis menyelaraskan seluruh transaksi, tagihan rutin, tabungan, dan cicilan lama."
         actions={
           <Stack direction="row" spacing={1}>
             <Button size="small" variant="outlined" disabled={savingWallet} onClick={() => setWalletModalOpen(false)}>
@@ -1292,7 +2184,7 @@ export default function MasterDataPage() {
               label="Tipe Dompet"
               value={wType}
               onChange={(e) => setWType(e.target.value as WalletType)}
-              options={WALLET_TYPES}
+              options={walletTypeOptions}
             />
             <Field
               label="Saldo Awal"
@@ -1300,33 +2192,90 @@ export default function MasterDataPage() {
               placeholder="0"
               value={wInitBalance}
               onChange={(e) => setWInitBalance(formatNumericInput(e.target.value))}
+              inputProps={{ inputMode: 'numeric' }}
             />
           </FormRow>
 
-          <Box>
-            <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-text-primary)', mb: 1 }}>
-              Warna Dompet
-            </Typography>
-            <Stack direction="row" flexWrap="wrap" gap={1}>
-              {CAT_COLORS.map((hex) => (
-                <Box
-                  key={hex}
-                  component="button"
-                  type="button"
-                  onClick={() => setWColor(hex)}
-                  aria-label={`Pilih warna ${hex}`}
-                  sx={{
-                    width: 28,
-                    height: 28,
-                    borderRadius: '50%',
-                    bgcolor: hex,
-                    cursor: 'pointer',
-                    border: wColor === hex ? '3px solid var(--color-text-primary)' : '2px solid transparent'
-                  }}
-                />
-              ))}
-            </Stack>
-          </Box>
+          <ColorPickerField label="Warna Dompet" value={wColor} onChange={setWColor} />
+        </Stack>
+      </LippoDialog>
+
+      {/* ==================== MODAL TAMBAH / EDIT MASTER ITEM UMUM ==================== */}
+      <LippoDialog
+        open={itemModalOpen}
+        onClose={() => !savingItem && setItemModalOpen(false)}
+        title={
+          editingItem
+            ? `Edit ${GROUP_META[itemGroup].itemLabel}: ${editingItem.name}`
+            : `Tambah ${GROUP_META[itemGroup].itemLabel}`
+        }
+        description={
+          itemGroup === 'saving_category'
+            ? 'Mengubah nama kategori saving otomatis memperbarui kantong tabungan yang memakainya.'
+            : itemGroup === 'debt_category'
+              ? 'Mengubah nama kategori hutang/piutang otomatis memperbarui catatan yang memakainya.'
+              : itemGroup === 'tag'
+                ? 'Mengubah nama #Tag otomatis memperbarui seluruh transaksi & tagihan rutin yang memakai tag ini.'
+                : 'Item baru langsung aktif dan dapat dipilih di seluruh sistem.'
+        }
+        actions={
+          <Stack direction="row" spacing={1}>
+            <Button size="small" variant="outlined" disabled={savingItem} onClick={() => setItemModalOpen(false)}>
+              Batal
+            </Button>
+            <Button
+              size="small"
+              variant="contained"
+              color="secondary"
+              disabled={savingItem}
+              startIcon={savingItem ? <CircularProgress size={14} color="inherit" /> : undefined}
+              onClick={handleSaveItem}
+            >
+              {savingItem ? 'Menyimpan...' : 'Simpan'}
+            </Button>
+          </Stack>
+        }
+      >
+        <Stack spacing={2}>
+          {itemError && <LippoAlert severity="error" description={itemError} />}
+
+          <Field
+            label={`Nama ${GROUP_META[itemGroup].itemLabel}`}
+            required
+            prefix={itemGroup === 'tag' ? '#' : undefined}
+            placeholder={GROUP_META[itemGroup].placeholder}
+            value={mName}
+            onChange={(e) => setMName(itemGroup === 'tag' ? e.target.value.replace(/^#+/, '') : e.target.value)}
+          />
+
+          {itemGroup === 'role_preset' ? (
+            <Box>
+              <Typography sx={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--color-text-primary)', mb: 0.75 }}>
+                Warna Badge Role
+              </Typography>
+              <Stack direction="row" flexWrap="wrap" gap={0.75}>
+                {BADGE_OPTIONS.map((opt) => (
+                  <Box
+                    key={opt}
+                    component="button"
+                    type="button"
+                    onClick={() => setMStatusType(opt)}
+                    sx={{
+                      p: '4px 6px',
+                      borderRadius: '8px',
+                      border: `1.5px solid ${mStatusType === opt ? 'var(--color-mahogany-700)' : 'transparent'}`,
+                      bgcolor: mStatusType === opt ? 'var(--color-mahogany-200)' : 'transparent',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <StatusPill label={STATUS_STYLE_MAP[opt].label} type={opt} size="small" />
+                  </Box>
+                ))}
+              </Stack>
+            </Box>
+          ) : (
+            <ColorPickerField label="Warna Identitas" value={mColor} onChange={setMColor} />
+          )}
         </Stack>
       </LippoDialog>
 
@@ -1378,6 +2327,24 @@ export default function MasterDataPage() {
         description={
           deleteWalletTarget
             ? `Dompet "${deleteWalletTarget.name}" akan dihapus permanen bila belum dipakai, atau diarsipkan agar riwayat transaksi tetap aman.`
+            : ''
+        }
+        confirmLabel={deleting ? 'Memproses...' : 'Ya, Lanjutkan'}
+        cancelLabel="Batal"
+        loading={deleting}
+      />
+
+      <LippoAlertDialog
+        open={Boolean(deleteItemTarget)}
+        onClose={() => !deleting && setDeleteItemTarget(null)}
+        onCancel={() => !deleting && setDeleteItemTarget(null)}
+        onConfirm={confirmDeleteItem}
+        severity="error"
+        destructive
+        title="Hapus / Arsipkan Master Item?"
+        description={
+          deleteItemTarget
+            ? `"${deleteItemTarget.name}" akan dihapus permanen bila belum terpakai, atau diarsipkan agar data lama tetap utuh.`
             : ''
         }
         confirmLabel={deleting ? 'Memproses...' : 'Ya, Lanjutkan'}

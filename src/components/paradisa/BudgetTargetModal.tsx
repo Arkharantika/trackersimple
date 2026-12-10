@@ -11,9 +11,8 @@ import Typography from '@mui/material/Typography';
 import LippoDialog from 'ui-component/extended/LippoDialog';
 import LippoAlert from 'ui-component/extended/LippoAlert';
 import Field from 'ui-component/extended/Field';
+import { useTracker } from 'contexts/TrackerContext';
 import { formatCompactRupiah, formatNumericInput, formatRupiah, parseNumericInput } from 'lib/constants';
-
-const BUDGET_PRESETS = [3_000_000, 5_000_000, 7_500_000, 10_000_000, 15_000_000, 20_000_000];
 
 interface BudgetTargetModalProps {
   open: boolean;
@@ -32,6 +31,7 @@ export default function BudgetTargetModal({
   onSave,
   onClose
 }: BudgetTargetModalProps) {
+  const { presets } = useTracker();
   const [inputVal, setInputVal] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -134,7 +134,7 @@ export default function BudgetTargetModal({
             Preset Cepat
           </Typography>
           <Stack direction="row" flexWrap="wrap" gap={0.75}>
-            {BUDGET_PRESETS.map((val) => {
+            {presets.budgetPresets.map((val) => {
               const selected = parsed === val;
               return (
                 <Chip

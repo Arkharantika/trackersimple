@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
+import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
@@ -12,6 +13,8 @@ import LippoAlert from 'ui-component/extended/LippoAlert';
 import Field from 'ui-component/extended/Field';
 import { FormRow } from 'ui-component/extended/FormLayout';
 import StatusPill from 'ui-component/extended/StatusPill';
+import ActorSelectorField, { buildActorValue, parseActorValue } from 'components/paradisa/ActorSelectorField';
+import QuickMasterModal, { InlineCustomizeButton, QuickMasterMode } from 'components/paradisa/QuickMasterModal';
 import { useTracker } from 'contexts/TrackerContext';
 import {
   TRANSFER_CATEGORY,
@@ -32,6 +35,8 @@ export interface EditTransactionPayload {
   tag: string;
   wallet: string;
   toWallet: string;
+  asUserId?: string;
+  asRole?: string;
 }
 
 interface EditTransactionModalProps {
@@ -42,14 +47,30 @@ interface EditTransactionModalProps {
 
 export default function EditTransactionModal({ transaction, onSave, onClose }: EditTransactionModalProps) {
   const {
+    currentUser,
     users,
     activeTransactionTypes,
     getCategoriesForType,
     activeWallets,
+    availableTags,
     getSubCategoriesFor
   } = useTracker();
 
+  const isAdmin = Boolean(currentUser?.isAdmin);
+  const [quickMode, setQuickMode] = useState<QuickMasterMode | null>(null);
+  const [quickCallback, setQuickCallback] = useState<((created: { key: string; name: string; type?: string }) => void) | null>(null);
+
+  function openQuick(
+    mode: QuickMasterMode,
+    cb?: (created: { key: string; name: string; type?: string }) => void
+  ) {
+    setQuickMode(mode);
+    setQuickCallback(() => cb || null);
+  }
+
   const [type, setType] = useState<TxType>('expense');
+  const [actorValue, setActorValue] = useState<string>('');
+  const [initialActorValue, setInitialActorValue] = useState<string>('');
   const [amountInput, setAmountInput] = useState('');
   const [category, setCategory] = useState('');
   const [subCategory, setSubCategory] = useState('');
@@ -65,6 +86,9 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
     if (!transaction) return;
     const t: TxType = String(transaction.type || 'expense').trim() || 'expense';
     setType(t);
+    const resolvedActor = buildActorValue(transaction.userId, transaction.role, currentUser, users);
+    setActorValue(resolvedActor);
+    setInitialActorValue(resolvedActor);
     setAmountInput(formatNumericInput(transaction.amount));
     const cats = t === 'transfer' ? [] : getCategoriesForType(t);
     setCategory(
@@ -79,7 +103,7 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
     setNote(transaction.note || '');
     setTag(transaction.tag || '');
     setError('');
-  }, [transaction, getCategoriesForType, activeWallets]);
+  }, [transaction, getCategoriesForType, activeWallets, currentUser, users]);
 
   const activeCatsForType = useMemo(
     () => (type === 'transfer' ? [] : getCategoriesForType(type)),
@@ -120,7 +144,8 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
         wallet !== transaction.wallet ||
         toWallet !== (transaction.toWallet || '') ||
         note.trim() !== (transaction.note || '').trim() ||
-        tag.trim() !== (transaction.tag || '').trim())
+        tag.trim() !== (transaction.tag || '').trim() ||
+        (isAdmin && actorValue !== initialActorValue))
   );
 
   function handleTypeChange(nextType: TxType) {
@@ -174,7 +199,8 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
         note: note.trim(),
         tag: tag.trim().replace(/^#+/, ''),
         wallet,
-        toWallet: type === 'transfer' ? toWallet : ''
+        toWallet: type === 'transfer' ? toWallet : '',
+        ...(isAdmin && actorValue ? parseActorValue(actorValue) : {})
       });
     } catch (err: any) {
       setError(err?.message || 'Gagal memperbarui transaksi.');
@@ -211,32 +237,47 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
       }
     >
       <Stack spacing={2}>
-        {/* Info pencatat read-only */}
-        {transaction && ownerMeta && (
-          <Stack
-            direction="row"
-            justifyContent="space-between"
-            alignItems="center"
-            sx={{
-              px: 1.5,
-              py: 1,
-              borderRadius: '8px',
-              bgcolor: 'var(--color-black-200)',
-              border: '1px solid var(--color-black-400)'
-            }}
-          >
-            <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-              Dicatat oleh: <strong style={{ color: 'var(--color-text-primary)' }}>{transaction.createdBy || transaction.role}</strong>
-            </Typography>
-            <StatusPill label={ownerMeta.label} type={ownerMeta.statusType} size="small" />
-          </Stack>
+        {/* Identitas pencatat: Admin bisa ganti (re-assign), User read-only */}
+        {isAdmin ? (
+          <ActorSelectorField
+            label="Pemilik / Dicatat Sebagai (Privilege Admin)"
+            size="small"
+            value={actorValue}
+            onChange={setActorValue}
+          />
+        ) : (
+          transaction &&
+          ownerMeta && (
+            <Stack
+              direction="row"
+              justifyContent="space-between"
+              alignItems="center"
+              sx={{
+                px: 1.5,
+                py: 1,
+                borderRadius: '8px',
+                bgcolor: 'var(--color-black-200)',
+                border: '1px solid var(--color-black-400)'
+              }}
+            >
+              <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
+                Dicatat oleh: <strong style={{ color: 'var(--color-text-primary)' }}>{transaction.createdBy || transaction.role}</strong>
+              </Typography>
+              <StatusPill label={ownerMeta.label} type={ownerMeta.statusType} size="small" />
+            </Stack>
+          )
         )}
 
         {/* Jenis Transaksi (Dinamis dari Master Data + Transfer) */}
         <Box>
-          <Typography sx={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--color-text-primary)', mb: 0.75 }}>
-            Jenis Transaksi
-          </Typography>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 0.75 }}>
+            <Typography sx={{ fontSize: '0.875rem', fontWeight: 500, color: 'var(--color-text-primary)' }}>
+              Jenis Transaksi
+            </Typography>
+            {isAdmin && (
+              <InlineCustomizeButton label="Jenis Baru" onClick={() => openQuick('type', ({ key }) => handleTypeChange(key))} />
+            )}
+          </Stack>
           <Stack direction="row" flexWrap="wrap" gap={0.75}>
             {[
               ...activeTransactionTypes.map((t) => ({ key: t.key, label: t.name, color: t.color })),
@@ -311,58 +352,120 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
           </FormRow>
         ) : (
           <>
-            <FormRow cols={2}>
-              <Field
-                type="select"
-                label="Kategori"
-                value={category}
-                onChange={(e) => {
-                  setCategory(e.target.value);
-                  setSubCategory('');
-                }}
-                options={categoryOptions}
-              />
-              <Field
-                type="select"
-                label="Dompet / Sumber Dana"
-                value={wallet}
-                onChange={(e) => setWallet(e.target.value)}
-                options={walletOptions}
-              />
-            </FormRow>
+            <Box>
+              {isAdmin && (
+                <Stack direction="row" justifyContent="space-between" sx={{ mb: 0.25 }}>
+                  <InlineCustomizeButton
+                    label="Kategori Baru"
+                    onClick={() =>
+                      openQuick('category', ({ name, type: createdType }) => {
+                        if (createdType) setType(createdType);
+                        setCategory(name);
+                        setSubCategory('');
+                      })
+                    }
+                  />
+                  <InlineCustomizeButton label="Dompet Baru" onClick={() => openQuick('wallet', ({ name }) => setWallet(name))} />
+                </Stack>
+              )}
+              <FormRow cols={2}>
+                <Field
+                  type="select"
+                  label="Kategori"
+                  value={category}
+                  onChange={(e) => {
+                    setCategory(e.target.value);
+                    setSubCategory('');
+                  }}
+                  options={categoryOptions}
+                />
+                <Field
+                  type="select"
+                  label="Dompet / Sumber Dana"
+                  value={wallet}
+                  onChange={(e) => setWallet(e.target.value)}
+                  options={walletOptions}
+                />
+              </FormRow>
+            </Box>
 
-            {subCategories.length > 0 && (
-              <Field
-                type="select"
-                label="Sub-Kategori (opsional)"
-                value={subCategory}
-                onChange={(e) => setSubCategory(e.target.value)}
-                options={[
-                  { value: '', label: '— Tanpa Sub-Kategori —' },
-                  ...subCategories.map((s) => ({ value: s, label: s }))
-                ]}
-              />
+            {(subCategories.length > 0 || isAdmin) && (
+              <Box>
+                {isAdmin && (
+                  <Stack direction="row" justifyContent="flex-end" sx={{ mb: 0.25 }}>
+                    <InlineCustomizeButton
+                      label="Sub-Kategori Baru"
+                      onClick={() => openQuick('subCategory', ({ name }) => setSubCategory(name))}
+                    />
+                  </Stack>
+                )}
+                {subCategories.length > 0 && (
+                  <Field
+                    type="select"
+                    label="Sub-Kategori (opsional)"
+                    value={subCategory}
+                    onChange={(e) => setSubCategory(e.target.value)}
+                    options={[
+                      { value: '', label: '— Tanpa Sub-Kategori —' },
+                      ...subCategories.map((s) => ({ value: s, label: s }))
+                    ]}
+                  />
+                )}
+              </Box>
             )}
           </>
         )}
 
-        <FormRow cols={2}>
-          <Field
-            label="Tanggal"
-            required
-            inputType="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-          />
-          <Field
-            label="Tag / Event (opsional)"
-            prefix="#"
-            value={tag}
-            onChange={(e) => setTag(e.target.value.replace(/^#+/, ''))}
-            placeholder="Liburan, Renovasi..."
-            inputProps={{ maxLength: 40 }}
-          />
-        </FormRow>
+        <Box>
+          {isAdmin && (
+            <Stack direction="row" justifyContent="flex-end" sx={{ mb: 0.25 }}>
+              <InlineCustomizeButton label="Tag Baru" onClick={() => openQuick('tag', ({ name }) => setTag(name))} />
+            </Stack>
+          )}
+          <FormRow cols={2}>
+            <Field
+              label="Tanggal"
+              required
+              inputType="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
+            <Field
+              label="Tag / Event (opsional)"
+              prefix="#"
+              value={tag}
+              onChange={(e) => setTag(e.target.value.replace(/^#+/, ''))}
+              placeholder="Liburan, Renovasi..."
+              inputProps={{ maxLength: 40 }}
+            />
+          </FormRow>
+          {availableTags.length > 0 && (
+            <Stack direction="row" flexWrap="wrap" gap={0.5} sx={{ mt: 0.75 }}>
+              {availableTags.slice(0, 8).map((t) => {
+                const active = tag.trim().toLowerCase() === t.toLowerCase();
+                return (
+                  <Chip
+                    key={t}
+                    size="small"
+                    clickable
+                    label={`#${t}`}
+                    onClick={() => setTag(active ? '' : t)}
+                    sx={{
+                      height: 22,
+                      fontSize: '0.7rem',
+                      bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)',
+                      color: active ? '#FFFFFF' : 'var(--color-text-secondary)',
+                      border: `1px solid ${active ? 'var(--color-mahogany-700)' : 'var(--color-black-400)'}`,
+                      '&:focus, &.Mui-focusVisible': {
+                        bgcolor: active ? 'var(--color-mahogany-700)' : 'var(--color-black-200)'
+                      }
+                    }}
+                  />
+                );
+              })}
+            </Stack>
+          )}
+        </Box>
 
         <Field
           label="Catatan"
@@ -374,6 +477,14 @@ export default function EditTransactionModal({ transaction, onSave, onClose }: E
 
         {error && <LippoAlert severity="error" title="Validasi" description={error} />}
       </Stack>
+
+      <QuickMasterModal
+        mode={quickMode}
+        defaultType={type}
+        defaultCategoryName={category}
+        onClose={() => setQuickMode(null)}
+        onCreated={(created) => quickCallback?.(created)}
+      />
     </LippoDialog>
   );
 }

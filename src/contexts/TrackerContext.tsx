@@ -9,9 +9,16 @@ import {
   CATEGORIES,
   CategoryItem,
   CategoryType,
+  DEFAULT_BUDGET_PRESETS,
+  DEFAULT_MASTER_ITEMS_SEED,
+  DEFAULT_SAVING_PRESETS,
   DEFAULT_TRANSACTION_TYPES_SEED,
   DebtItem,
+  MasterItem,
+  MasterItemGroup,
   PeriodPreset,
+  PresetSettings,
+  QUICK_AMOUNTS,
   RangeMode,
   RecurringItem,
   ResolvedTxTypeInfo,
@@ -35,8 +42,10 @@ import {
   getTodayDate,
   getTodayMonth,
   normalizeCycleStartDay,
+  normalizePresetAmounts,
   normalizeWallet,
   resolveTxTypeInfo,
+  resolveWalletTypeLabel,
   shiftDateDays
 } from 'lib/constants';
 import SettingsModal from 'components/paradisa/SettingsModal';
@@ -111,6 +120,16 @@ export interface TrackerContextValue {
   categories: CategoryItem[];
   wallets: WalletItem[];
   walletBalances: WalletBalance[];
+  masterItems: MasterItem[];
+  getMasterItems: (group: MasterItemGroup, includeInactive?: boolean) => MasterItem[];
+  walletTypes: MasterItem[];
+  savingCategories: MasterItem[];
+  debtCategories: MasterItem[];
+  masterTags: MasterItem[];
+  rolePresets: MasterItem[];
+  getWalletTypeLabel: (typeKey: string) => string;
+  presets: PresetSettings;
+  savePresets: (next: Partial<PresetSettings>) => Promise<void>;
   availableTags: string[];
   activeExpenseCategories: CategoryItem[];
   activeIncomeCategories: CategoryItem[];
@@ -182,6 +201,12 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
   const [categories, setCategories] = useState<CategoryItem[]>([]);
   const [wallets, setWallets] = useState<WalletItem[]>([]);
   const [walletBalances, setWalletBalances] = useState<WalletBalance[]>([]);
+  const [masterItems, setMasterItems] = useState<MasterItem[]>([]);
+  const [presets, setPresets] = useState<PresetSettings>({
+    quickAmounts: QUICK_AMOUNTS,
+    savingPresets: DEFAULT_SAVING_PRESETS,
+    budgetPresets: DEFAULT_BUDGET_PRESETS
+  });
   const [availableTags, setAvailableTags] = useState<string[]>([]);
 
   const [month, setMonth] = useState<string>(() => getTodayMonth());
@@ -296,6 +321,14 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
         setCategories(Array.isArray(data.categories) ? data.categories : []);
         setWallets(Array.isArray(data.wallets) ? data.wallets : []);
         setWalletBalances(Array.isArray(data.walletBalances) ? data.walletBalances : []);
+        setMasterItems(Array.isArray(data.masterItems) ? data.masterItems : []);
+        if (data.presets && typeof data.presets === 'object') {
+          setPresets({
+            quickAmounts: normalizePresetAmounts(data.presets.quickAmounts, QUICK_AMOUNTS),
+            savingPresets: normalizePresetAmounts(data.presets.savingPresets, DEFAULT_SAVING_PRESETS),
+            budgetPresets: normalizePresetAmounts(data.presets.budgetPresets, DEFAULT_BUDGET_PRESETS)
+          });
+        }
         setAvailableTags(Array.isArray(data.availableTags) ? data.availableTags : []);
 
         const serverCycleDay = normalizeCycleStartDay(data.cycleStartDay);
@@ -523,6 +556,25 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     [activeRole, currentUser?.name, fetchDashboard, notify]
   );
 
+  const savePresets = useCallback(
+    async (next: Partial<PresetSettings>) => {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...next, updatedBy: currentUser?.name || activeRole })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal menyimpan preset nominal.');
+      setPresets({
+        quickAmounts: normalizePresetAmounts(data.quickAmounts, QUICK_AMOUNTS),
+        savingPresets: normalizePresetAmounts(data.savingPresets, DEFAULT_SAVING_PRESETS),
+        budgetPresets: normalizePresetAmounts(data.budgetPresets, DEFAULT_BUDGET_PRESETS)
+      });
+      notify('Preset nominal cepat berhasil diperbarui.', 'success', 'Preset Disimpan');
+    },
+    [activeRole, currentUser?.name, notify]
+  );
+
   const saveBudgetLimit = useCallback(
     async (limit: number) => {
       const res = await fetch('/api/budget', {
@@ -671,6 +723,30 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
       return found?.subCategories || [];
     },
     [categories]
+  );
+
+  const getMasterItems = useCallback(
+    (group: MasterItemGroup, includeInactive = false): MasterItem[] => {
+      const fromDb = masterItems.filter((item) => item.group === group && (includeInactive || item.active !== false));
+      if (fromDb.length > 0 || group === 'tag') return fromDb;
+      return DEFAULT_MASTER_ITEMS_SEED.filter((s) => s.group === group).map((s, idx) => ({
+        id: `fallback-${group}-${idx}`,
+        ...s,
+        active: true
+      }));
+    },
+    [masterItems]
+  );
+
+  const walletTypes = useMemo(() => getMasterItems('wallet_type'), [getMasterItems]);
+  const savingCategories = useMemo(() => getMasterItems('saving_category'), [getMasterItems]);
+  const debtCategories = useMemo(() => getMasterItems('debt_category'), [getMasterItems]);
+  const masterTags = useMemo(() => getMasterItems('tag'), [getMasterItems]);
+  const rolePresets = useMemo(() => getMasterItems('role_preset'), [getMasterItems]);
+
+  const getWalletTypeLabel = useCallback(
+    (typeKey: string) => resolveWalletTypeLabel(typeKey, getMasterItems('wallet_type', true)),
+    [getMasterItems]
   );
 
   // Role dinamis HANYA dari user terdaftar & role yang benar-benar tercatat di transaksi (tanpa paksa hardcoded lama)
@@ -917,6 +993,16 @@ export function TrackerProvider({ children }: { children: React.ReactNode }) {
     categories,
     wallets,
     walletBalances,
+    masterItems,
+    getMasterItems,
+    walletTypes,
+    savingCategories,
+    debtCategories,
+    masterTags,
+    rolePresets,
+    getWalletTypeLabel,
+    presets,
+    savePresets,
     availableTags,
     activeExpenseCategories,
     activeIncomeCategories,

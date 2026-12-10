@@ -5,16 +5,21 @@ import Link from 'next/link';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
+import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
+import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import {
   ArrowRight as IconArrowRight,
   ArrowsLeftRight as IconTransfer,
   Bank as IconBank,
   Handshake as IconDebt,
+  PencilSimple as IconPencil,
   PiggyBank as IconPiggy,
+  Plus as IconPlus,
   Scales as IconNetWorth,
   SlidersHorizontal as IconAdjust,
+  Trash as IconTrash,
   Wallet as IconWallet
 } from '@phosphor-icons/react';
 
@@ -23,14 +28,22 @@ import { FormRow, FormSection, FormStack } from 'ui-component/extended/FormLayou
 import Field from 'ui-component/extended/Field';
 import StatusPill from 'ui-component/extended/StatusPill';
 import LippoDialog from 'ui-component/extended/LippoDialog';
+import LippoAlertDialog from 'ui-component/extended/LippoAlertDialog';
 import LippoAlert from 'ui-component/extended/LippoAlert';
 import EmptyState from 'ui-component/extended/EmptyState';
+import EditTransactionModal, { EditTransactionPayload } from 'components/paradisa/EditTransactionModal';
+import ColorPickerField from 'components/paradisa/ColorPickerField';
+import QuickMasterModal, { QuickMasterMode } from 'components/paradisa/QuickMasterModal';
 
 import { useTracker } from 'contexts/TrackerContext';
 import {
+  ADJUSTMENT_CATEGORY,
+  CAT_COLORS,
   TRANSFER_CATEGORY,
-  WALLET_TYPES,
+  Transaction,
   WalletBalance,
+  WalletItem,
+  canUserModifyTransaction,
   formatDateDisplay,
   formatNumericInput,
   formatRupiah,
@@ -116,14 +129,43 @@ function NetWorthHeroCard({
 }
 
 export default function DompetSaldoPage() {
-  const { currentUser, activeWallets, walletBalances, feedTransactions, getTypeInfo, metrics, fetchDashboard, notify } = useTracker();
+  const {
+    currentUser,
+    activeTransactionTypes,
+    getCategoriesForType,
+    wallets,
+    activeWallets,
+    walletTypes,
+    getWalletTypeLabel,
+    walletBalances,
+    feedTransactions,
+    getTypeInfo,
+    metrics,
+    fetchDashboard,
+    notify
+  } = useTracker();
 
+  const isAdmin = Boolean(currentUser?.isAdmin);
   const [selectedWalletName, setSelectedWalletName] = useState<string>('');
+  const [quickMode, setQuickMode] = useState<QuickMasterMode | null>(null);
 
-  // Modal Penyesuaian Saldo (Balance Reconciliation)
+  // Modal Edit Dompet langsung dari Saldo & Dompet (Admin)
+  const [editingWallet, setEditingWallet] = useState<WalletItem | null>(null);
+  const [ewName, setEwName] = useState('');
+  const [ewType, setEwType] = useState('bank');
+  const [ewInitBal, setEwInitBal] = useState('');
+  const [ewColor, setEwColor] = useState(CAT_COLORS[1]);
+  const [savingWallet, setSavingWallet] = useState(false);
+  const [ewError, setEwError] = useState('');
+
+  // Modal Penyesuaian Saldo (dengan kustom Jenis/Kategori/Tag)
   const [adjustWallet, setAdjustWallet] = useState<WalletBalance | null>(null);
   const [adjustTargetInput, setAdjustTargetInput] = useState('');
   const [adjustIsNegative, setAdjustIsNegative] = useState(false);
+  const [adjustDate, setAdjustDate] = useState(() => getTodayDate());
+  const [adjustTxType, setAdjustTxType] = useState('');
+  const [adjustCategory, setAdjustCategory] = useState(ADJUSTMENT_CATEGORY);
+  const [adjustTag, setAdjustTag] = useState('Penyesuaian');
   const [adjustNote, setAdjustNote] = useState('');
   const [adjusting, setAdjusting] = useState(false);
   const [adjustError, setAdjustError] = useState('');
@@ -134,9 +176,15 @@ export default function DompetSaldoPage() {
   const [tfTo, setTfTo] = useState('');
   const [tfAmount, setTfAmount] = useState('');
   const [tfDate, setTfDate] = useState(() => getTodayDate());
+  const [tfTag, setTfTag] = useState('');
   const [tfNote, setTfNote] = useState('');
   const [transferring, setTransferring] = useState(false);
   const [tfError, setTfError] = useState('');
+
+  // Edit / Delete mutasi transaksi langsung dari daftar mutasi dompet
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+  const [deletingTx, setDeletingTx] = useState<Transaction | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const activeBalances = useMemo(() => walletBalances.filter((wb) => wb.active), [walletBalances]);
 
@@ -151,13 +199,87 @@ export default function DompetSaldoPage() {
     if (!effectiveSelectedWallet) return [];
     return feedTransactions
       .filter((tx) => tx.wallet === effectiveSelectedWallet || tx.toWallet === effectiveSelectedWallet)
-      .slice(0, 25);
+      .slice(0, 30);
   }, [feedTransactions, effectiveSelectedWallet]);
+
+  const parsedAdjustTarget = (adjustIsNegative ? -1 : 1) * parseNumericInput(adjustTargetInput);
+  const adjustDiff = adjustWallet ? parsedAdjustTarget - adjustWallet.balance : 0;
+
+  const adjustAllowedTypes = useMemo(() => {
+    const dir = adjustDiff >= 0 ? 'in' : 'out';
+    return activeTransactionTypes.filter((t) => t.direction === dir);
+  }, [adjustDiff, activeTransactionTypes]);
+
+  const effectiveAdjustType = useMemo(() => {
+    if (adjustTxType && adjustAllowedTypes.some((t) => t.key === adjustTxType)) return adjustTxType;
+    if (adjustDiff >= 0) {
+      return adjustAllowedTypes.find((t) => t.key === 'income')?.key || adjustAllowedTypes[0]?.key || 'income';
+    }
+    return (
+      adjustAllowedTypes.find((t) => !t.includeInDailyAvg && !t.isSaving)?.key ||
+      adjustAllowedTypes.find((t) => t.key === 'expense')?.key ||
+      adjustAllowedTypes[0]?.key ||
+      'expense'
+    );
+  }, [adjustTxType, adjustAllowedTypes, adjustDiff]);
+
+  const adjustCategorySuggestions = useMemo(() => {
+    const cats = getCategoriesForType(effectiveAdjustType).map((c) => c.name);
+    return Array.from(new Set([ADJUSTMENT_CATEGORY, ...cats]));
+  }, [effectiveAdjustType, getCategoriesForType]);
+
+  function openEditWalletModal(walletName: string) {
+    const w = wallets.find((item) => item.name === walletName);
+    if (!w) return;
+    setEditingWallet(w);
+    setEwName(w.name);
+    setEwType(w.type || walletTypes[0]?.key || 'other');
+    setEwInitBal(w.initialBalance ? formatNumericInput(w.initialBalance) : '');
+    setEwColor(w.color || CAT_COLORS[1]);
+    setEwError('');
+  }
+
+  async function handleSaveEditWallet() {
+    if (!editingWallet || savingWallet) return;
+    const cleanName = ewName.trim();
+    if (!cleanName) {
+      setEwError('Nama dompet wajib diisi.');
+      return;
+    }
+    setSavingWallet(true);
+    setEwError('');
+    try {
+      const res = await fetch(`/api/master/wallets/${editingWallet.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: cleanName,
+          type: ewType,
+          initialBalance: parseNumericInput(ewInitBal),
+          color: ewColor
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal memperbarui dompet.');
+      setEditingWallet(null);
+      setSelectedWalletName(cleanName);
+      await fetchDashboard({}, true);
+      notify(`Dompet "${cleanName}" diperbarui.`, 'success');
+    } catch (err: any) {
+      setEwError(err?.message || 'Gagal memperbarui dompet.');
+    } finally {
+      setSavingWallet(false);
+    }
+  }
 
   function openAdjustModal(wb: WalletBalance) {
     setAdjustWallet(wb);
     setAdjustIsNegative(wb.balance < 0);
     setAdjustTargetInput(formatNumericInput(Math.abs(wb.balance)));
+    setAdjustDate(getTodayDate());
+    setAdjustTxType('');
+    setAdjustCategory(ADJUSTMENT_CATEGORY);
+    setAdjustTag('Penyesuaian');
     setAdjustNote('');
     setAdjustError('');
   }
@@ -169,13 +291,11 @@ export default function DompetSaldoPage() {
     setTfTo(dst);
     setTfAmount('');
     setTfDate(getTodayDate());
+    setTfTag('');
     setTfNote('');
     setTfError('');
     setTransferOpen(true);
   }
-
-  const parsedAdjustTarget = (adjustIsNegative ? -1 : 1) * parseNumericInput(adjustTargetInput);
-  const adjustDiff = adjustWallet ? parsedAdjustTarget - adjustWallet.balance : 0;
 
   async function handleSaveAdjust() {
     if (!adjustWallet || adjusting) return;
@@ -188,6 +308,10 @@ export default function DompetSaldoPage() {
         body: JSON.stringify({
           wallet: adjustWallet.wallet,
           targetBalance: parsedAdjustTarget,
+          date: adjustDate,
+          txType: effectiveAdjustType,
+          category: adjustCategory.trim() || ADJUSTMENT_CATEGORY,
+          tag: adjustTag.trim().replace(/^#+/, ''),
           note: adjustNote.trim()
         })
       });
@@ -236,6 +360,7 @@ export default function DompetSaldoPage() {
           wallet: tfFrom,
           toWallet: tfTo,
           date: tfDate || getTodayDate(),
+          tag: tfTag.trim().replace(/^#+/, ''),
           note: tfNote.trim() || `Transfer ${tfFrom} → ${tfTo}`
         })
       });
@@ -251,17 +376,58 @@ export default function DompetSaldoPage() {
     }
   }
 
+  async function handleSaveEditTx(id: string, payload: EditTransactionPayload) {
+    const res = await fetch(`/api/transactions/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Gagal memperbarui transaksi.');
+    setEditingTx(null);
+    await fetchDashboard({}, true);
+    notify('Transaksi berhasil diperbarui.', 'success');
+  }
+
+  async function confirmDeleteTx() {
+    if (!deletingTx || deleting) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/transactions/${deletingTx.id}`, { method: 'DELETE' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Gagal menghapus transaksi.');
+      setDeletingTx(null);
+      await fetchDashboard({}, true);
+      notify('Transaksi dihapus dan saldo dompet diperbarui.', 'success');
+    } catch (err: any) {
+      notify(err?.message || 'Gagal menghapus transaksi.', 'error');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <>
       <PageHeader
         title="Saldo & Dompet"
-        description="Pantau kekayaan bersih (Net Worth), saldo aktual tiap dompet, penyesuaian saldo, dan transfer antar dompet"
+        description="Pantau kekayaan bersih (Net Worth), saldo aktual tiap dompet, tambah/edit dompet, penyesuaian saldo, transfer, dan edit mutasi"
         actions={
-          <>
-            {currentUser?.isAdmin && (
-              <Button component={Link} href="/master-data" size="small" variant="outlined" color="secondary">
-                Kelola Dompet
-              </Button>
+          <Stack direction="row" spacing={1} flexWrap="wrap">
+            {isAdmin && (
+              <>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="secondary"
+                  startIcon={<IconPlus size={14} />}
+                  onClick={() => setQuickMode('wallet')}
+                >
+                  Tambah Dompet
+                </Button>
+                <Button component={Link} href="/master-data?tab=wallets" size="small" variant="outlined" color="inherit">
+                  Kelola Tipe & Master
+                </Button>
+              </>
             )}
             <Button
               size="small"
@@ -273,7 +439,7 @@ export default function DompetSaldoPage() {
             >
               Transfer Dompet
             </Button>
-          </>
+          </Stack>
         }
       />
 
@@ -319,7 +485,7 @@ export default function DompetSaldoPage() {
         {/* Daftar Kartu Dompet */}
         <FormSection
           title="Saldo Aktual Per Dompet"
-          subtitle="Klik kartu dompet untuk melihat riwayat mutasinya, atau gunakan 'Sesuaikan Saldo' agar saldo 100% cocok dengan rekening/uang fisik Anda."
+          subtitle="Klik kartu dompet untuk melihat dan mengedit riwayat mutasinya, atau gunakan 'Sesuaikan' agar saldo 100% cocok dengan rekening/uang fisik."
         >
           {activeBalances.length === 0 ? (
             <EmptyState
@@ -330,7 +496,7 @@ export default function DompetSaldoPage() {
                 </Box>
               }
               title="Belum ada dompet aktif"
-              description="Admin dapat menambahkan dompet melalui menu Master Data."
+              description="Admin dapat menambahkan dompet langsung dari tombol Tambah Dompet atau menu Master Data."
             />
           ) : (
             <Box
@@ -342,7 +508,7 @@ export default function DompetSaldoPage() {
             >
               {activeBalances.map((wb) => {
                 const isSelected = effectiveSelectedWallet === wb.wallet;
-                const typeLabel = WALLET_TYPES.find((t) => t.value === wb.type)?.label || 'Lainnya';
+                const typeLabel = getWalletTypeLabel(wb.type);
                 return (
                   <Box
                     key={wb.wallet}
@@ -361,7 +527,7 @@ export default function DompetSaldoPage() {
                     }}
                   >
                     <Stack direction="row" justifyContent="space-between" alignItems="flex-start" gap={1}>
-                      <Stack direction="row" spacing={1.25} alignItems="center">
+                      <Stack direction="row" spacing={1.25} alignItems="center" sx={{ minWidth: 0 }}>
                         <Box
                           sx={{
                             width: 38,
@@ -376,8 +542,8 @@ export default function DompetSaldoPage() {
                         >
                           <IconWallet size={20} />
                         </Box>
-                        <Box>
-                          <Typography sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography noWrap sx={{ fontSize: '0.9375rem', fontWeight: 700, color: 'var(--color-text-primary)' }}>
                             {wb.wallet}
                           </Typography>
                           <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
@@ -385,11 +551,20 @@ export default function DompetSaldoPage() {
                           </Typography>
                         </Box>
                       </Stack>
-                      <StatusPill
-                        label={wb.balance < 0 ? 'Minus' : 'Aktif'}
-                        type={wb.balance < 0 ? 'error' : 'success'}
-                        size="small"
-                      />
+                      <Stack direction="row" spacing={0.5} alignItems="center" onClick={(e) => e.stopPropagation()}>
+                        {isAdmin && (
+                          <Tooltip title="Edit dompet">
+                            <IconButton size="small" onClick={() => openEditWalletModal(wb.wallet)}>
+                              <IconPencil size={15} />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                        <StatusPill
+                          label={wb.balance < 0 ? 'Minus' : 'Aktif'}
+                          type={wb.balance < 0 ? 'error' : 'success'}
+                          size="small"
+                        />
+                      </Stack>
                     </Stack>
 
                     <Box>
@@ -463,11 +638,11 @@ export default function DompetSaldoPage() {
           )}
         </FormSection>
 
-        {/* Riwayat Mutasi Terakhir Dompet Terpilih */}
+        {/* Riwayat Mutasi Terakhir Dompet Terpilih (Editable & Deletable) */}
         {effectiveSelectedWallet && (
           <FormSection
             title={`Mutasi Terakhir: ${effectiveSelectedWallet}`}
-            subtitle="Menampilkan hingga 25 mutasi terbaru (pemasukan, pengeluaran, penyesuaian, dan transfer) pada dompet ini"
+            subtitle="Menampilkan hingga 30 mutasi terbaru pada dompet ini. Anda dapat langsung mengedit atau menghapus transaksi sesuai hak akses."
           >
             {selectedWalletHistory.length === 0 ? (
               <EmptyState
@@ -487,6 +662,7 @@ export default function DompetSaldoPage() {
                   const isTransfer = tInfo.isTransfer;
                   const isIncomingToThis =
                     tInfo.direction === 'in' || (isTransfer && tx.toWallet === effectiveSelectedWallet);
+                  const canModify = canUserModifyTransaction(currentUser, tx);
                   return (
                     <Box
                       key={tx.id}
@@ -501,7 +677,7 @@ export default function DompetSaldoPage() {
                         '&:last-of-type': { borderBottom: 0 }
                       }}
                     >
-                      <Box sx={{ minWidth: 0 }}>
+                      <Box sx={{ minWidth: 0, flex: 1 }}>
                         <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap">
                           <Typography sx={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--color-text-primary)' }}>
                             {tx.note || tx.category}
@@ -519,21 +695,41 @@ export default function DompetSaldoPage() {
                           )}
                         </Stack>
                         <Typography sx={{ fontSize: '0.75rem', color: 'var(--color-text-secondary)' }}>
-                          {formatDateDisplay(tx.date)} • {tx.category}
+                          {formatDateDisplay(tx.date)} • {tInfo.name} • {tx.category}
                           {tx.subCategory ? ` › ${tx.subCategory}` : ''} • {tx.createdBy || tx.role}
                         </Typography>
                       </Box>
-                      <Typography
-                        sx={{
-                          fontSize: '0.9375rem',
-                          fontWeight: 700,
-                          fontVariantNumeric: 'tabular-nums',
-                          whiteSpace: 'nowrap',
-                          color: isIncomingToThis ? 'var(--color-status-success-text)' : 'var(--color-status-error-text)'
-                        }}
-                      >
-                        {isIncomingToThis ? '+' : '-'} {formatRupiah(tx.amount)}
-                      </Typography>
+                      <Stack alignItems="flex-end" spacing={0.5} sx={{ flexShrink: 0 }}>
+                        <Typography
+                          sx={{
+                            fontSize: '0.9375rem',
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                            whiteSpace: 'nowrap',
+                            color: isIncomingToThis ? 'var(--color-status-success-text)' : 'var(--color-status-error-text)'
+                          }}
+                        >
+                          {isIncomingToThis ? '+' : '-'} {formatRupiah(tx.amount)}
+                        </Typography>
+                        {canModify && (
+                          <Stack direction="row" spacing={0.25}>
+                            <Tooltip title="Edit transaksi">
+                              <IconButton size="small" onClick={() => setEditingTx(tx)}>
+                                <IconPencil size={14} />
+                              </IconButton>
+                            </Tooltip>
+                            <Tooltip title="Hapus transaksi">
+                              <IconButton
+                                size="small"
+                                sx={{ color: 'var(--color-accent-coral-solid)' }}
+                                onClick={() => setDeletingTx(tx)}
+                              >
+                                <IconTrash size={14} />
+                              </IconButton>
+                            </Tooltip>
+                          </Stack>
+                        )}
+                      </Stack>
                     </Box>
                   );
                 })}
@@ -543,12 +739,59 @@ export default function DompetSaldoPage() {
         )}
       </FormStack>
 
-      {/* Dialog Penyesuaian Saldo */}
+      {/* Dialog Edit Dompet (Admin) */}
+      <LippoDialog
+        open={Boolean(editingWallet)}
+        onClose={() => !savingWallet && setEditingWallet(null)}
+        title={editingWallet ? `Edit Dompet: ${editingWallet.name}` : 'Edit Dompet'}
+        description="Perubahan nama dompet akan otomatis diselaraskan ke semua transaksi, rutin, saving, dan cicilan."
+        loading={savingWallet}
+        actions={
+          <>
+            <Button variant="outlined" color="secondary" onClick={() => setEditingWallet(null)} disabled={savingWallet}>
+              Batal
+            </Button>
+            <Button
+              variant="contained"
+              color="secondary"
+              onClick={handleSaveEditWallet}
+              disabled={savingWallet}
+              startIcon={savingWallet ? <CircularProgress size={14} color="inherit" /> : undefined}
+            >
+              {savingWallet ? 'Menyimpan...' : 'Simpan Dompet'}
+            </Button>
+          </>
+        }
+      >
+        <Stack spacing={2}>
+          {ewError && <LippoAlert severity="error" title="Validasi" description={ewError} />}
+          <Field label="Nama Dompet / Rekening" required value={ewName} onChange={(e) => setEwName(e.target.value)} />
+          <FormRow cols={2}>
+            <Field
+              type="select"
+              label="Tipe Dompet"
+              value={ewType}
+              onChange={(e) => setEwType(e.target.value)}
+              options={walletTypes.map((wt) => ({ value: wt.key, label: wt.name }))}
+            />
+            <Field
+              label="Saldo Awal"
+              prefix="Rp"
+              value={ewInitBal}
+              onChange={(e) => setEwInitBal(formatNumericInput(e.target.value))}
+              inputProps={{ inputMode: 'numeric' }}
+            />
+          </FormRow>
+          <ColorPickerField label="Warna Dompet" value={ewColor} onChange={setEwColor} />
+        </Stack>
+      </LippoDialog>
+
+      {/* Dialog Penyesuaian Saldo (dengan Kustom Jenis, Kategori, Tag) */}
       <LippoDialog
         open={Boolean(adjustWallet)}
         onClose={() => !adjusting && setAdjustWallet(null)}
         title={adjustWallet ? `Sesuaikan Saldo: ${adjustWallet.wallet}` : 'Sesuaikan Saldo'}
-        description="Masukkan saldo riil di rekening/dompet saat ini. Sistem akan otomatis membuat transaksi Penyesuaian Saldo untuk selisihnya."
+        description="Masukkan saldo riil saat ini. Anda bebas memilih Jenis, Kategori, dan Tag untuk transaksi selisihnya."
         loading={adjusting}
         actions={
           <>
@@ -607,6 +850,50 @@ export default function DompetSaldoPage() {
                 placeholder="1.500.000"
               />
             </Stack>
+
+            {adjustDiff !== 0 && (
+              <Box sx={{ p: 1.5, borderRadius: '8px', bgcolor: 'var(--color-black-200)', border: '1px solid var(--color-black-400)' }}>
+                <Typography sx={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--color-text-secondary)', mb: 1.25 }}>
+                  Pengaturan Pencatatan Selisih
+                </Typography>
+                <Stack spacing={1.25}>
+                  <FormRow cols={2}>
+                    <Field
+                      type="select"
+                      size="small"
+                      label="Jenis Transaksi"
+                      value={effectiveAdjustType}
+                      onChange={(e) => setAdjustTxType(e.target.value)}
+                      options={adjustAllowedTypes.map((t) => ({ value: t.key, label: t.name }))}
+                    />
+                    <Field
+                      type="select"
+                      size="small"
+                      label="Kategori"
+                      value={adjustCategory}
+                      onChange={(e) => setAdjustCategory(e.target.value)}
+                      options={adjustCategorySuggestions.map((c) => ({ value: c, label: c }))}
+                    />
+                  </FormRow>
+                  <FormRow cols={2}>
+                    <Field
+                      size="small"
+                      label="Tanggal"
+                      inputType="date"
+                      value={adjustDate}
+                      onChange={(e) => setAdjustDate(e.target.value)}
+                    />
+                    <Field
+                      size="small"
+                      label="Tag"
+                      prefix="#"
+                      value={adjustTag}
+                      onChange={(e) => setAdjustTag(e.target.value.replace(/^#+/, ''))}
+                    />
+                  </FormRow>
+                </Stack>
+              </Box>
+            )}
 
             <Field
               label="Catatan (opsional)"
@@ -680,16 +967,55 @@ export default function DompetSaldoPage() {
               onChange={(e) => setTfDate(e.target.value)}
             />
           </FormRow>
-          <Field
-            label="Catatan (opsional)"
-            value={tfNote}
-            onChange={(e) => setTfNote(e.target.value)}
-            placeholder="Contoh: Tarik tunai ATM, Top-up GoPay"
-            inputProps={{ maxLength: 140 }}
-          />
+          <FormRow cols={2}>
+            <Field
+              label="Tag / Event (opsional)"
+              prefix="#"
+              value={tfTag}
+              onChange={(e) => setTfTag(e.target.value.replace(/^#+/, ''))}
+              placeholder="Tabungan, TopUp..."
+            />
+            <Field
+              label="Catatan (opsional)"
+              value={tfNote}
+              onChange={(e) => setTfNote(e.target.value)}
+              placeholder="Tarik tunai ATM, Top-up GoPay"
+              inputProps={{ maxLength: 140 }}
+            />
+          </FormRow>
           {tfError && <LippoAlert severity="error" title="Validasi" description={tfError} />}
         </Stack>
       </LippoDialog>
+
+      <EditTransactionModal
+        transaction={editingTx}
+        onSave={handleSaveEditTx}
+        onClose={() => setEditingTx(null)}
+      />
+
+      <LippoAlertDialog
+        open={Boolean(deletingTx)}
+        severity="error"
+        destructive
+        loading={deleting}
+        title="Hapus Transaksi?"
+        description={
+          deletingTx
+            ? `Transaksi "${deletingTx.note || deletingTx.category}" sebesar ${formatRupiah(deletingTx.amount)} akan dihapus permanen dan saldo dompet akan dihitung ulang.`
+            : ''
+        }
+        cancelLabel="Batal"
+        confirmLabel={deleting ? 'Menghapus...' : 'Ya, Hapus'}
+        onClose={() => !deleting && setDeletingTx(null)}
+        onCancel={() => !deleting && setDeletingTx(null)}
+        onConfirm={confirmDeleteTx}
+      />
+
+      <QuickMasterModal
+        mode={quickMode}
+        onClose={() => setQuickMode(null)}
+        onCreated={({ name }) => setSelectedWalletName(name)}
+      />
     </>
   );
 }

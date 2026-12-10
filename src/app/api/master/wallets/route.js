@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin, requireAuth } from '@/lib/auth';
-import { CAT_COLORS } from '@/lib/constants';
-import { VALID_WALLET_TYPES, serializeWallet } from '@/lib/serializers';
+import { CAT_COLORS, slugifyTypeKey } from '@/lib/constants';
+import { serializeWallet } from '@/lib/serializers';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,7 +38,8 @@ export async function POST(request) {
 
     const body = await request.json();
     const name = String(body.name || '').trim().slice(0, 50);
-    const type = VALID_WALLET_TYPES.includes(body.type) ? body.type : 'other';
+    const rawType = String(body.type || 'other').trim().slice(0, 40);
+    const type = rawType ? slugifyTypeKey(rawType) : 'other';
     const initialBalance = Math.round(Number(body.initialBalance) || 0);
     const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '').trim())
       ? String(body.color).trim()
